@@ -3,7 +3,7 @@ import Formalization.QReads
 /-!
 # Pointer readback of a normal form
 
-A closed, locally safe normal form reads back as itself with the pointer machine
+A closed, rank-safe normal form reads back as itself with the pointer machine
 (`normal_qreads`). The proof follows `reads_nf` for the token machine; the log takes the
 place of the exponential stacks.
 -/
@@ -11,7 +11,7 @@ place of the exponential stacks.
 namespace LSL
 
 inductive Normal : Term → Prop
-  | lam {A : Ty} {s : Term} : Normal s → Normal (.lam A s)
+  | lam {A : Ann} {s : Term} : Normal s → Normal (.lam A s)
   | neu {x : Nat} {π : Path} {args : List Term} :
       (∀ u, u ∈ args → Normal u) → Normal (Term.apps (.var x π) args)
 
@@ -41,7 +41,7 @@ theorem qstep_app {t : Term} {a : Addr} {f u : Term} (h : t.sub a = some (.app f
     qstep t ⟨.down a, T, L⟩ = .next ⟨.down (.fn :: a), .q :: T, L⟩ := by
   simp [qstep, h]
 
-theorem qstep_lam_q {t : Term} {a : Addr} {A : Ty} {b : Term} (h : t.sub a = some (.lam A b))
+theorem qstep_lam_q {t : Term} {a : Addr} {A : Ann} {b : Term} (h : t.sub a = some (.lam A b))
     (T : List Item) (L : List Exit) :
     qstep t ⟨.down a, .q :: T, L⟩ = .next ⟨.down (.body :: a), T, L⟩ := by
   simp [qstep, h]
@@ -53,7 +53,7 @@ theorem qstep_var {t : Term} {a : Addr} {i : Nat} {π : Path} {b : Addr}
       L.drop (argDepth a - argDepth b)⟩ := by
   simp [qstep, h, hb]
 
-theorem qstep_lam_p {t : Term} {a : Addr} {A : Ty} {b : Term} (h : t.sub a = some (.lam A b))
+theorem qstep_lam_p {t : Term} {a : Addr} {A : Ann} {b : Term} (h : t.sub a = some (.lam A b))
     {e : Exit} (he : binderOf t e.occ = some a) (T : List Item) (L : List Exit) :
     qstep t ⟨.down a, .p e :: T, L⟩ = .next ⟨.up e.occ, T, e.saved ++ L⟩ := by
   simp [qstep, h, he]
@@ -97,10 +97,10 @@ theorem replicate_mid {α : Type} (a : α) : ∀ (i j : Nat) (c : List α),
 
 theorem tyAt_arity : ∀ (i : Nat) (C τ : Ty),
     tyAt C (List.replicate i .q ++ [.p]) = some τ → i < C.arity
-  | 0, .o, τ, h => by simp [tyAt] at h
-  | 0, .arr A B, τ, _ => by simp [Ty.arity]
-  | i + 1, .o, τ, h => by simp [List.replicate_succ, tyAt] at h
-  | i + 1, .arr A B, τ, h => by
+  | 0, .base _, τ, h => by simp [tyAt] at h
+  | 0, .arrow A B _, τ, _ => by simp [Ty.arity]
+  | i + 1, .base _, τ, h => by simp [List.replicate_succ, tyAt] at h
+  | i + 1, .arrow A B _, τ, h => by
     simp only [List.replicate_succ, List.cons_append, tyAt] at h
     have := tyAt_arity i B τ h
     simp only [Ty.arity]
@@ -117,7 +117,7 @@ def QTop (t : Term) (c : Addr) (W : List Item) (L : List Exit) : Prop :=
 theorem qtop_root (t : Term) : QTop t [] [] [] :=
   ⟨fun _ => QR.refl _ _, fun _ => QR.refl _ _⟩
 
-theorem qtop_body {t : Term} {c : Addr} {W : List Item} {L : List Exit} {A : Ty} {s : Term}
+theorem qtop_body {t : Term} {c : Addr} {W : List Item} {L : List Exit} {A : Ann} {s : Term}
     (h : QTop t c W L) (hsub : t.sub c = some (.lam A s)) :
     QTop t (.body :: c) (W ++ [.q]) L := by
   refine ⟨fun T => ?_, fun T => ?_⟩
@@ -175,7 +175,7 @@ def QVars (t : Term) (A₀ : Ty) (F : List Frame) (Γ : List Bind) (c : Addr) (L
     Prop :=
   ∀ (x : Nat) (bnd : Bind), Γ[x]? = some bnd → bnd.zone ≠ .hid →
     ∃ (b : Addr) (V : List Item) (l : Nat) (sv Lb : List Exit) (body : Term),
-      binder c x = .inr b ∧ t.sub b = some (.lam bnd.ty body) ∧
+      binder c x = .inr b ∧ (∃ extra, t.sub b = some (.lam ⟨bnd.ty, extra⟩ body)) ∧
       L = sv ++ Lb ∧ sv.length = argDepth c - argDepth b ∧
       QTop t b (V ++ List.replicate l .q) Lb ∧
       resolve F (V.map Item.side) l = some x ∧
@@ -219,14 +219,14 @@ theorem qreads_nf {t : Term} {A₀ : Ty} {s : Term} (hnf : Normal s) :
       have hty' : tyAt A₀ (U.map Item.side ++ List.replicate (k + 1) .q) = some B := by
         rw [List.replicate_succ', ← List.append_assoc, tyAt_append, hty]
         simp [tyAt]
-      have hvars' : QVars t A₀ (⟨U.map Item.side, k + 1⟩ :: anc) (⟨A, zoneOf m⟩ :: Γ)
+      have hvars' : QVars t A₀ (⟨U.map Item.side, k + 1⟩ :: anc) (⟨A.dom, zoneOf m⟩ :: Γ)
           (.body :: c) L := by
         intro x bnd hx hz
         cases x with
         | zero =>
           simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
           subst hx
-          refine ⟨c, U, k, [], L, s', by simp [binder], hsub, rfl, by simp, htop,
+          refine ⟨c, U, k, [], L, s', by simp [binder], ⟨A.extra, hsub⟩, rfl, by simp, htop,
             by simp [resolve], hU, ?_, ?_⟩
           · rw [tyAt_append, hty]
             simp [tyAt]
@@ -249,7 +249,7 @@ theorem qreads_nf {t : Term} {A₀ : Ty} {s : Term} (hnf : Normal s) :
     obtain ⟨C, hC, hargs⟩ := ls_apps args (.var x π) m Γ τ hls
     cases hC with
     | @var _ _ _ _ bnd hx hz =>
-      obtain ⟨b, V, l, sv, Lb, body, hbind, hlam, hL, hsv, htopb, hres, hV, htyb, hglob⟩ :=
+      obtain ⟨b, V, l, sv, Lb, body, hbind, ⟨extra, hlam⟩, hL, hsv, htopb, hres, hV, htyb, hglob⟩ :=
         hvars x bnd hx hz
       subst hL
       have hhead := (spine args (.var x π) c hsub).1
@@ -328,7 +328,7 @@ theorem qreads_nf {t : Term} {A₀ : Ty} {s : Term} (hnf : Normal s) :
         have hsv' : sv.length = argDepth (List.replicate post.length .fn ++ c) - argDepth b := by
           rw [argDepth_replicate_fn]
           exact hsv
-        refine ih u (by simp) true (hide τi.order Γ) τi
+        refine ih u (by simp) true (hide τi.rank Γ) τi
           (.arg :: (List.replicate post.length .fn ++ c)) (⟨U.map Item.side, k⟩ :: anc)
           (childTape V l ⟨List.replicate (pre ++ u :: post).length .fn ++ c, sv⟩ pre.length) 0
           (.outside :: (sv ++ Lb)) hlsu harg ?_
@@ -347,7 +347,7 @@ theorem qreads_nf {t : Term} {A₀ : Ty} {s : Term} (hnf : Normal s) :
           | some bnd0 =>
             simp only [hx0, Option.map_some, Option.some.injEq] at hx'
             subst hx'
-            obtain ⟨hkeep, hord⟩ := hideBind_visible hz'
+            obtain ⟨hkeep, hrank⟩ := hideBind_visible hz'
             rw [hkeep] at hz' ⊢
             obtain ⟨b', V', l', sv', Lb', body', hbind', hlam', hL', hsv'', htop', hres', hV',
               hty', hglob'⟩ := hvars x' bnd0 hx0 hz'
@@ -372,14 +372,14 @@ theorem qreads_nf {t : Term} {A₀ : Ty} {s : Term} (hnf : Normal s) :
                 | none => simp [hσ] at hty'
                 | some σ =>
                   rw [hσ] at hty'
-                  have h1 := tyAt_order l' σ bnd0.ty hty'
+                  have h1 := tyAt_rank l' σ bnd0.ty hty'
                   rw [← heq, hτ] at hσ
                   cases hσ
-                  have h2 := hord hzone
+                  have h2 := hrank hzone
                   omega
 
-/-- A closed, locally safe normal form reads back as itself with the pointer machine. -/
-theorem normal_qreads {t : Term} {A : Ty} (hsafe : LocallySafe t A) (hn : ∀ t', ¬ Step t t') :
+/-- A closed, rank-safe normal form reads back as itself with the pointer machine. -/
+theorem normal_qreads {t : Term} {A : Ty} (hsafe : RankSafe t A) (hn : ∀ t', ¬ Step t t') :
     QReads t [] [] (erase t) :=
   qreads_nf (A₀ := A) (normal_of_nostep t hn) false [] A [] [] [] 0 [] hsafe rfl (qtop_root t)
     (fun _ hk => absurd hk (Nat.not_lt_zero _)) rfl (by simp [tyAt]) (fun _ => rfl)

@@ -3,18 +3,18 @@ import Formalization.Typed
 /-!
 # The runs of readback are clear
 
-`firstRunClear`: in the first run of the pointer machine on a locally safe term, no exit to
+`firstRunClear`: in the first run of the pointer machine on a rank-safe term, no exit to
 a lambda lies under the tape when the token leaves for that lambda or comes back to it. With
 `firstRunLifo_of_clear` this gives `firstRunLifo`: the returns to each lambda come in
 last-in-first-out order. `readbackLifo` is the same for every run of readback (`Point`).
 
 The invariant `Inv` says three things about a state.
 
-* The tape fits the type at the token (`Fits`), so the orders of the exits on the tape
-  itself are below the order of that type.
+* The tape fits the type at the token (`Fits`), so the ranks of the exits on the tape
+  itself are below the rank of that type.
 * The exits are `Good`: the entries saved under an exit have the types of the arguments
-  around its variable. By local safety, the exits under the exit of a local variable are
-  local and of no higher order (`below_tree`).
+  around its variable. By rank safety, the exits under the exit of a local variable are
+  local and of no higher rank (`below_tree`).
 * The exit of a global variable is on the tape itself only at its top, while the token is
   on the spine, on its way between the lambda of that variable and the argument matched
   with it (`Transit`, `seek`).
@@ -39,11 +39,11 @@ theorem seek_var {t : Term} {a : Addr} {i : Nat} {π : Path} (h : t.sub a = some
     (j : Nat) : seek t a j = none := by
   simp [seek, h, seekIn]
 
-theorem seek_lam_zero {t : Term} {a : Addr} {A : Ty} {b : Term}
+theorem seek_lam_zero {t : Term} {a : Addr} {A : Ann} {b : Term}
     (h : t.sub a = some (.lam A b)) : seek t a 0 = some a := by
   simp [seek, h, seekIn]
 
-theorem seek_lam_succ {t : Term} {a : Addr} {A : Ty} {b : Term}
+theorem seek_lam_succ {t : Term} {a : Addr} {A : Ann} {b : Term}
     (h : t.sub a = some (.lam A b)) (j : Nat) : seek t a (j + 1) = seek t (.body :: a) j := by
   cases hs : seekIn b j <;> simp [seek, sub_cons, h, Term.child, seekIn, hs]
 
@@ -210,7 +210,7 @@ theorem Good.typed {t : Term} {e : Exit} (h : Good t e) :
     ∃ C β, varTy t e.occ = some C ∧ binderOf t e.occ = some β := by
   rw [good_iff] at h
   obtain ⟨Δ, m, Γ, i, π, A, b, hat, _⟩ := h
-  obtain ⟨b', _, _, _, _, _, _, hbo, hvt, _⟩ := hat.var
+  obtain ⟨b', _, _, _, _, _, _, _, hbo, hvt, _⟩ := hat.var
   exact ⟨A, b', hvt, hbo⟩
 
 theorem entries_nil (t : Term) : Entries t [] [] := by simp [Entries]
@@ -283,23 +283,23 @@ theorem append : ∀ {Ds : List Ty} {es : List Exit} {Ds' : List Ty} {es' : List
 
 end Entries
 
-/-! ## The order of the exits under a local exit -/
+/-! ## The ranks of the exits under a local exit -/
 
-/-- The exit is from a variable of order at most `n`. -/
+/-- The exit is from a variable of rank at most `n`. -/
 def Below (t : Term) (n : Nat) (e : Exit) : Prop :=
-  ∀ C, varTy t e.occ = some C → C.order ≤ n
+  ∀ C, varTy t e.occ = some C → C.rank ≤ n
 
 mutual
-/-- Under the exit of a local variable, no exit is from a variable of higher order. -/
+/-- Under the exit of a local variable, no exit is from a variable of higher rank. -/
 theorem below_tree (t : Term) (n : Nat) : ∀ e : Exit, Good t e → IsLocal t e → Below t n e →
     ∀ e' ∈ e.tree, Below t n e'
   | .mk o σ, hg, hl, hb, e', he' => by
     rw [good_iff] at hg
     obtain ⟨Δ, m, Γ, i, π, A, b, hat, hbi, hent, hloc, _⟩ := hg
-    obtain ⟨b', _, _, _, _, _, hbi', hbo, hvt, _, _, _, hord⟩ := hat.var
+    obtain ⟨b', _, _, _, _, _, _, hbi', hbo, hvt, _, _, _, hrank⟩ := hat.var
     obtain rfl : b' = b := Sum.inr.inj (hbi'.symm.trans hbi)
     have hpos := hl _ hbo
-    have hCn : A.order ≤ n := hb A hvt
+    have hCn : A.rank ≤ n := hb A hvt
     simp only [Exit.tree, List.mem_cons] at he'
     rcases he' with rfl | he'
     · exact hb
@@ -314,7 +314,7 @@ theorem below_tree (t : Term) (n : Nat) : ∀ e : Exit, Good t e → IsLocal t e
         · rw [varTy_of_none hd.1] at hC
           cases hC
         · cases Option.some.inj (hC.symm.trans hDv)
-          exact Nat.le_trans (hord hpos k _ hkn hD) hCn
+          exact Nat.le_trans (hrank hpos k _ hkn hD) hCn
       · cases hD
 theorem below_trees (t : Term) (n : Nat) : ∀ (Ds : List Ty) (es : List Exit), Entries t Ds es →
     (∀ e ∈ es, IsLocal t e ∧ Below t n e) → ∀ e' ∈ Exit.trees es, Below t n e'
@@ -346,9 +346,9 @@ theorem mem_trees {e' : Exit} : ∀ {es : List Exit}, e' ∈ Exit.trees es → �
 
 inductive Fits (t : Term) : Ty → List Item → Prop
   | qs {A : Ty} (n : Nat) : Fits t A (List.replicate n .q)
-  | q {A B : Ty} {T : List Item} : Fits t B T → Fits t (.arr A B) (.q :: T)
-  | p {A B : Ty} {e : Exit} {T : List Item} :
-      (∀ C, varTy t e.occ = some C → C = A) → Fits t A T → Fits t (.arr A B) (.p e :: T)
+    | q {A B : Ty} {extra : Nat} {T : List Item} : Fits t B T → Fits t (.arrow A B extra) (.q :: T)
+    | p {A B : Ty} {extra : Nat} {e : Exit} {T : List Item} :
+      (∀ C, varTy t e.occ = some C → C = A) → Fits t A T → Fits t (.arrow A B extra) (.p e :: T)
 
 theorem tapeExits_replicate_append (j : Nat) (R : List Item) :
     tapeExits (List.replicate j Item.q ++ R) = tapeExits R := by
@@ -363,8 +363,8 @@ namespace Fits
 
 variable {t : Term}
 
-theorem pop_q {A B : Ty} {T : List Item} (h : Fits t (.arr A B) (.q :: T)) : Fits t B T := by
-  generalize hC : Ty.arr A B = C at h
+theorem pop_q {A B : Ty} {extra : Nat} {T : List Item} (h : Fits t (.arrow A B extra) (.q :: T)) : Fits t B T := by
+  generalize hC : Ty.arrow A B extra = C at h
   generalize hT : Item.q :: T = T' at h
   cases h with
   | qs n =>
@@ -380,9 +380,9 @@ theorem pop_q {A B : Ty} {T : List Item} (h : Fits t (.arr A B) (.q :: T)) : Fit
     exact h'
   | p _ _ => cases hT
 
-theorem pop_p {A B : Ty} {e : Exit} {T : List Item} (h : Fits t (.arr A B) (.p e :: T)) :
+theorem pop_p {A B : Ty} {extra : Nat} {e : Exit} {T : List Item} (h : Fits t (.arrow A B extra) (.p e :: T)) :
     (∀ C, varTy t e.occ = some C → C = A) ∧ Fits t A T := by
-  generalize hC : Ty.arr A B = C at h
+  generalize hC : Ty.arrow A B extra = C at h
   generalize hT : Item.p e :: T = T' at h
   cases h with
   | qs n =>
@@ -397,27 +397,23 @@ theorem pop_p {A B : Ty} {e : Exit} {T : List Item} (h : Fits t (.arr A B) (.p e
     cases hT
     exact ⟨hv, h'⟩
 
-/-- The exits on the tape itself are from variables of lower order than the type. -/
-theorem order {A : Ty} {T : List Item} (h : Fits t A T) :
-    ∀ e ∈ tapeExits T, ∀ C, varTy t e.occ = some C → C.order < A.order := by
+/-- The exits on the tape itself are from variables of lower rank than the type. -/
+theorem rank {A : Ty} {T : List Item} (h : Fits t A T) :
+    ∀ e ∈ tapeExits T, ∀ C, varTy t e.occ = some C → C.rank < A.rank := by
   induction h with
   | qs n =>
     intro e he
     simp [tapeExits_replicate] at he
-  | @q A B T _ ih =>
+  | @q A B extra T _ ih =>
     intro e he C hC
-    have := ih e he C hC
-    simp only [Ty.order]
-    omega
-  | @p A B e₀ T hv _ ih =>
+    exact Nat.lt_of_lt_of_le (ih e he C hC) (Ty.codomain_le A B extra)
+  | @p A B extra e₀ T hv _ ih =>
     intro e he C hC
     simp only [tapeExits, List.mem_append, List.mem_singleton] at he
-    simp only [Ty.order]
     rcases he with he | rfl
-    · have := ih e he C hC
-      omega
+    · exact Nat.lt_trans (ih e he C hC) (Ty.domain_lt A B extra)
     · cases hv C hC
-      omega
+      exact Ty.domain_lt _ _ _
 
 end Fits
 
@@ -435,9 +431,9 @@ theorem free_of_fits {t : Term} {A : Ty} {T : List Item} {b : Addr} (hfit : Fits
     rw [hd.1] at hbe'
     cases hbe'
   · obtain ⟨C, _, hC, _⟩ := hg.typed
-    have hle := below_tree t C.order e hg (hloc e he)
+    have hle := below_tree t C.rank e hg (hloc e he)
       (fun C' hC' => by rw [hC] at hC'; cases hC'; exact Nat.le_refl _) e' hin A (hb _ hbe')
-    have hlt := hfit.order e he C hC
+    have hlt := hfit.rank e he C hC
     omega
 
 /-! ## Exits of global variables on the tape -/
@@ -551,7 +547,7 @@ def InvOf (t : Term) (a : Addr) (tape : List Item) (log : List Exit) : Prop :=
 
 def Inv (t : Term) (s : PState) : Prop := InvOf t s.pos.addr s.tape s.log
 
-theorem inv_first {t : Term} {A : Ty} (h : LocallySafe t A) (n : Nat) : Inv t (.first n) := by
+theorem inv_first {t : Term} {A : Ty} (h : RankSafe t A) (n : Nat) : Inv t (.first n) := by
   show InvOf t [] (List.replicate n Item.q) []
   refine ⟨[], false, [], t, A, .root h, .qs n, entries_nil t, logOK_nil, ?_, ?_, ?_⟩
   · intro e he
@@ -572,7 +568,7 @@ theorem inv_step {t : Term} {s s' : PState} (hinv : Inv t s) (hs : pstep t s = .
     have hsub := hat.sub
     cases u with
     | var i π =>
-      obtain ⟨b, Δb, mb, Γb, body, B, hbi, hbo, hvt, hatb, hΔb, hle, _⟩ := hat.var
+      obtain ⟨b, Δb, mb, Γb, body, B, _, hbi, hbo, hvt, hatb, hΔb, hle, _⟩ := hat.var
       simp only [pstep, hsub, hbi, PResult.next.injEq] at hs
       subst hs
       show InvOf t b (.p ⟨a, log.take (argDepth a - argDepth b)⟩ :: tape)
@@ -652,7 +648,7 @@ theorem inv_step {t : Term} {s s' : PState} (hinv : Inv t s) (hs : pstep t s = .
                     · exact hg
                   rw [good_iff] at hge
                   obtain ⟨Δo, mo, Γo, i, π, Ao, b, hato, hbi, hento, hlocσ, hglobσ⟩ := hge
-                  obtain ⟨c, Δb, mb, Γb, body', B', hbi', hbo, hvt', hatb, hΔb, _, _⟩ := hato.var
+                  obtain ⟨c, Δb, mb, Γb, body', B', _, hbi', hbo, hvt', hatb, hΔb, _, _⟩ := hato.var
                   obtain rfl : c = b := Sum.inr.inj (hbi'.symm.trans hbi)
                   obtain rfl : c = a := Option.some.inj (hbo.symm.trans hbe)
                   obtain ⟨hΔ, _, _, _, _⟩ := hat.unique hatb
@@ -705,7 +701,7 @@ theorem inv_step {t : Term} {s s' : PState} (hinv : Inv t s) (hs : pstep t s = .
         exact hloc (by simpa using hp)
       · intro h0
         exact (htr (by simpa using h0)).push fun j => seek_lam_succ h'.sub j
-    | @fn a Δ m Γ f u₂ A₁ B h' hf =>
+    | @fn a Δ m Γ f u₂ A₁ B _ h' hf =>
       cases tape with
       | nil => simp [pstep] at hs
       | cons x T =>
@@ -750,7 +746,7 @@ theorem inv_step {t : Term} {s s' : PState} (hinv : Inv t s) (hs : pstep t s = .
               rw [h] at hlen
               simp at hlen
               omega
-    | @arg a Δ₀ m₀ Γ₀ f u₂ A₁ B h' hf hu =>
+    | @arg a Δ₀ m₀ Γ₀ f u₂ A₁ B _ h' hf hu =>
       cases log with
       | nil => simp [pstep] at hs
       | cons e L =>
@@ -811,7 +807,7 @@ theorem clear_of_inv {t : Term} {s : PState} (hinv : Inv t s) : s.Clear t := by
     | var i π =>
       simp only [PState.Clear, hsub]
       intro b hb
-      obtain ⟨_, _, _, _, _, _, _, _, hvt, _⟩ := hat.var
+      obtain ⟨_, _, _, _, _, _, _, _, _, hvt, _⟩ := hat.var
       have htl : ∀ e ∈ tapeExits tape, IsLocal t e := by
         rcases Nat.eq_zero_or_pos (argDepth a) with h0 | hp
         · exact (htr h0).local_at_var fun j => seek_var hsub j
@@ -840,19 +836,19 @@ theorem clear_of_inv {t : Term} {s : PState} (hinv : Inv t s) : s.Clear t := by
             simp [varTy, ho, hsub]
     | app f u₂ => simp [PState.Clear, hsub]
 
-/-- In the first run on a locally safe term, no exit to a lambda lies under the tape when
+/-- In the first run on a rank-safe term, no exit to a lambda lies under the tape when
 the token leaves for that lambda or comes back to it. -/
 theorem firstRunClear : FirstRunClear :=
   fun _ _ h n _ hr => clear_of_inv (inv_reach hr (inv_first h n))
 
-/-- (A) for the first run: on a locally safe term every return of the pointer machine is to
+/-- (A) for the first run: on a rank-safe term every return of the pointer machine is to
 the newest exit to its lambda. -/
 theorem firstRunLifo : FirstRunLifo :=
   firstRunLifo_of_clear firstRunClear
 
-/-- On `share t`, for a locally safe `t`, the first run of the pointer machine never stops
+/-- On `share t`, for a rank-safe `t`, the first run of the pointer machine never stops
 because of the order of returns, and the token machine makes the same steps. -/
-theorem first_run_share {t : Term} {A : Ty} (h : LocallySafe t A) {n : Nat} {s : PState}
+theorem first_run_share {t : Term} {A : Ty} (h : RankSafe t A) {n : Nat} {s : PState}
     (hr : PReach (share t) (.first n) s) :
     pstep (share t) s ≠ .parted ∧
       Follows (share t) Stacks.empty s (pstep (share t) s) :=
@@ -870,8 +866,8 @@ def Exit.outside : Exit := .mk [] []
 
 /-- The number of arguments that a term of the type takes. -/
 def Ty.arity : Ty → Nat
-  | .o => 0
-  | .arr _ B => B.arity + 1
+  | .base _ => 0
+  | .arrow _ B _ => B.arity + 1
 
 /-- The tape (without its final `q`s) and the history with which the runs for a point of
 readback start. Argument `i` of a head variable is a point only if the type of the variable
@@ -885,10 +881,10 @@ inductive Point (t : Term) : List Item → List Addr → Prop
       varTy t e.occ = some A → i < A.arity →
       Point t (W ++ .p e :: (List.replicate i .q ++ [.p .outside])) H'
 
-/-- (A): in every run of readback on a locally safe term, every return of the pointer
+/-- (A): in every run of readback on a rank-safe term, every return of the pointer
 machine is to the newest exit to its lambda. -/
 def ReadbackLifo : Prop :=
-  ∀ (t : Term) (A : Ty), LocallySafe t A → ∀ (U : List Item) (H : List Addr), Point t U H →
+  ∀ (t : Term) (A : Ty), RankSafe t A → ∀ (U : List Item) (H : List Addr), Point t U H →
     ∀ (n : Nat) (s : PState), PReach t ⟨.down [], U ++ List.replicate n .q, [], H⟩ s →
       pstep t s ≠ .parted
 
@@ -945,7 +941,7 @@ theorem tapeExits_append : ∀ (X Y : List Item), tapeExits (X ++ Y) = tapeExits
   | .p e :: X, Y => by simp [tapeExits, tapeExits_append X Y]
 
 theorem Fits.inv_q {t : Term} {A : Ty} {T : List Item} (h : Fits t A (.q :: T)) :
-    (∃ k, T = List.replicate k .q) ∨ ∃ A₁ B, A = .arr A₁ B ∧ Fits t B T := by
+    (∃ k, T = List.replicate k .q) ∨ ∃ A₁ B extra, A = .arrow A₁ B extra ∧ Fits t B T := by
   generalize hT : Item.q :: T = T' at h
   cases h with
   | qs n =>
@@ -957,11 +953,11 @@ theorem Fits.inv_q {t : Term} {A : Ty} {T : List Item} (h : Fits t A (.q :: T)) 
       exact .inl ⟨n, rfl⟩
   | q h' =>
     cases hT
-    exact .inr ⟨_, _, rfl, h'⟩
+    exact .inr ⟨_, _, _, rfl, h'⟩
   | p _ _ => cases hT
 
 theorem Fits.inv_p {t : Term} {A : Ty} {e : Exit} {T : List Item} (h : Fits t A (.p e :: T)) :
-    ∃ A₁ B, A = .arr A₁ B ∧ (∀ C, varTy t e.occ = some C → C = A₁) ∧ Fits t A₁ T := by
+    ∃ A₁ B extra, A = .arrow A₁ B extra ∧ (∀ C, varTy t e.occ = some C → C = A₁) ∧ Fits t A₁ T := by
   generalize hT : Item.p e :: T = T' at h
   cases h with
   | qs n =>
@@ -973,7 +969,7 @@ theorem Fits.inv_p {t : Term} {A : Ty} {e : Exit} {T : List Item} (h : Fits t A 
   | q _ => cases hT
   | p hv h' =>
     cases hT
-    exact ⟨_, _, rfl, hv, h'⟩
+    exact ⟨_, _, _, rfl, hv, h'⟩
 
 /-- What lies below the lowest exit of a tape can be replaced by anything that fits the
 type of that exit. -/
@@ -982,25 +978,25 @@ theorem fits_swap {t : Term} {e : Exit} {m : Nat} {X : List Item}
     ∀ (W : List Item) {A : Ty}, Fits t A (W ++ .p e :: List.replicate m .q) →
       Fits t A (W ++ .p e :: X)
   | [], _, h => by
-    obtain ⟨A₁, B, rfl, hv, _⟩ := h.inv_p
+    obtain ⟨A₁, B, _, rfl, hv, _⟩ := h.inv_p
     exact .p hv (hX A₁ hv)
   | .q :: W, _, h => by
-    rcases h.inv_q with ⟨k, hk⟩ | ⟨A₁, B, rfl, h'⟩
+    rcases h.inv_q with ⟨k, hk⟩ | ⟨A₁, B, _, rfl, h'⟩
     · have hmem : Item.p e ∈ List.replicate k Item.q := by
         rw [← hk]
         simp
       simp [List.mem_replicate] at hmem
     · exact .q (fits_swap hX W h')
   | .p e₁ :: W, _, h => by
-    obtain ⟨A₁, B, rfl, hv, h'⟩ := h.inv_p
+    obtain ⟨A₁, B, _, rfl, hv, h'⟩ := h.inv_p
     exact .p hv (fits_swap hX W h')
 
 theorem fits_arg {t : Term} {d : Exit} (hd : ∀ C, varTy t d.occ ≠ some C) (n : Nat) :
     ∀ (i : Nat) {A : Ty}, i < A.arity →
       Fits t A (List.replicate i .q ++ .p d :: List.replicate n .q)
-  | _, .o, h => by simp [Ty.arity] at h
-  | 0, .arr _ _, _ => .p (fun C hC => absurd hC (hd C)) (.qs n)
-  | i + 1, .arr _ _, h => .q (fits_arg hd n i (by simpa [Ty.arity] using h))
+  | _, .base _, h => by simp [Ty.arity] at h
+  | 0, .arrow _ _ _, _ => .p (fun C hC => absurd hC (hd C)) (.qs n)
+  | i + 1, .arrow _ _ _, h => .q (fits_arg hd n i (by simpa [Ty.arity] using h))
 
 theorem split_first {e e₁ : Exit} {Y T' : List Item} : ∀ (j : Nat) (W : List Item),
     W ++ .p e :: Y = List.replicate j .q ++ .p e₁ :: T' →
@@ -1041,7 +1037,7 @@ theorem transit_swap {t : Term} {a : Addr} {W : List Item} {e : Exit} {m : Nat}
     · exact ⟨j, .p e₁ :: X, rfl, .inr ⟨e₁, X, rfl, hX, hk⟩⟩
 
 /-- The invariant and the agreement of the history hold where the runs for a point start. -/
-theorem point_inv {t : Term} {A : Ty} (h : LocallySafe t A) {U : List Item} {H : List Addr}
+theorem point_inv {t : Term} {A : Ty} (h : RankSafe t A) {U : List Item} {H : List Addr}
     (hp : Point t U H) : ∀ n : Nat,
       Inv t ⟨.down [], U ++ List.replicate n .q, [], H⟩ ∧
         Agree t ⟨.down [], U ++ List.replicate n .q, [], H⟩ := by
@@ -1111,9 +1107,9 @@ theorem readbackLifo : ReadbackLifo := by
     fun u hu => clear_of_inv (inv_reach hu hinv)
   exact (agree_step (agree_reach hr hagr hc) (hc s hr)).1
 
-/-- On `share t`, for a locally safe `t`, no run of readback stops because of the order of
+/-- On `share t`, for a rank-safe `t`, no run of readback stops because of the order of
 returns, and the token machine makes the same steps. -/
-theorem readback_share {t : Term} {A : Ty} (h : LocallySafe t A) {U : List Item}
+theorem readback_share {t : Term} {A : Ty} (h : RankSafe t A) {U : List Item}
     {H : List Addr} (hp : Point (share t) U H) {n : Nat} {s : PState}
     (hr : PReach (share t) ⟨.down [], U ++ List.replicate n .q, [], H⟩ s) :
     pstep (share t) s ≠ .parted ∧

@@ -3,13 +3,13 @@ import Formalization.Pointer
 /-!
 # Types at addresses
 
-`At t a Δ m Γ s A`: the subterm of the locally safe term `t` at the address `a` is `s`; it is
+`At t a Δ m Γ s A`: the subterm of the rank-safe term `t` at the address `a` is `s`; it is
 checked in mode `m` and context `Γ` at type `A`, and `Δ` lists the types of the arguments
 around it, innermost first.
 
 The main fact is `At.var`: a variable has the type that its lambda gives it, and if that
-lambda lies inside an argument, the variable has at least the order of every argument between
-itself and the lambda. This is what local safety says in terms of addresses.
+lambda lies inside an argument, the variable has at least the rank of every argument between
+itself and the lambda. This is what rank safety says in terms of addresses.
 -/
 
 namespace LSL
@@ -34,13 +34,14 @@ theorem LS.unique {m : Bool} {Γ : List Bind} {s : Term} {A A' : Ty} (h : LS m �
 
 inductive At (t : Term) : Addr → List Ty → Bool → List Bind → Term → Ty → Prop
   | root {A : Ty} : LS false [] t A → At t [] [] false [] t A
-  | body {a : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {A B : Ty} {s : Term} :
-      At t a Δ m Γ (.lam A s) (.arr A B) → At t (.body :: a) Δ m (⟨A, zoneOf m⟩ :: Γ) s B
-  | fn {a : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {f u : Term} {A B : Ty} :
-      At t a Δ m Γ (.app f u) B → LS m Γ f (.arr A B) → At t (.fn :: a) Δ m Γ f (.arr A B)
-  | arg {a : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {f u : Term} {A B : Ty} :
-      At t a Δ m Γ (.app f u) B → LS m Γ f (.arr A B) → LS true (hide A.order Γ) u A →
-        At t (.arg :: a) (A :: Δ) true (hide A.order Γ) u A
+    | body {a : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {A : Ann} {B : Ty} {s : Term} :
+      At t a Δ m Γ (.lam A s) (.arrow A.dom B A.extra) →
+      At t (.body :: a) Δ m (⟨A.dom, zoneOf m⟩ :: Γ) s B
+    | fn {a : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {f u : Term} {A B : Ty} {extra : Nat} :
+      At t a Δ m Γ (.app f u) B → LS m Γ f (.arrow A B extra) → At t (.fn :: a) Δ m Γ f (.arrow A B extra)
+    | arg {a : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {f u : Term} {A B : Ty} {extra : Nat} :
+      At t a Δ m Γ (.app f u) B → LS m Γ f (.arrow A B extra) → LS true (hide A.rank Γ) u A →
+        At t (.arg :: a) (A :: Δ) true (hide A.rank Γ) u A
 
 @[simp] theorem argDepth_nil : argDepth [] = 0 := rfl
 
@@ -132,12 +133,12 @@ theorem unique (h : At t a Δ m Γ s A) : ∀ {Δ' : List Ty} {m' : Bool} {Γ' :
 /-- The lambda that binds a variable of the context, and what the zone of the variable says
 about it. -/
 theorem lookup (h : At t a Δ m Γ s A) : ∀ (i : Nat) (bind : Bind), Γ[i]? = some bind →
-    ∃ b Δb mb Γb body B, binder a i = .inr b ∧
-      At t b Δb mb Γb (.lam bind.ty body) (.arr bind.ty B) ∧
+    ∃ b Δb mb Γb body B extra, binder a i = .inr b ∧
+      At t b Δb mb Γb (.lam ⟨bind.ty, extra⟩ body) (.arrow bind.ty B extra) ∧
       Δb = Δ.drop (argDepth a - argDepth b) ∧ argDepth b ≤ argDepth a ∧
       (bind.zone = .glob → argDepth b = 0) ∧
       (bind.zone = .loc → 0 < argDepth b ∧ ∀ k C, k < argDepth a - argDepth b →
-        Δ[k]? = some C → C.order ≤ bind.ty.order) := by
+        Δ[k]? = some C → C.rank ≤ bind.ty.rank) := by
   induction h with
   | root _ =>
     intro i bind hi
@@ -148,7 +149,7 @@ theorem lookup (h : At t a Δ m Γ s A) : ∀ (i : Nat) (bind : Bind), Γ[i]? = 
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
       subst hi
-      refine ⟨a, Δ, m, Γ, s, B, by simp [binder], h, by simp, by simp, ?_, ?_⟩
+      refine ⟨a, Δ, m, Γ, s, B, A.extra, by simp [binder], h, by simp, by simp, ?_, ?_⟩
       · intro hz
         cases m with
         | false =>
@@ -166,7 +167,7 @@ theorem lookup (h : At t a Δ m Γ s A) : ∀ (i : Nat) (bind : Bind), Γ[i]? = 
   | fn _ _ ih =>
     intro i bind hi
     simpa [binder] using ih i bind hi
-  | @arg a Δ m Γ f u A B h hf hu ih =>
+  | @arg a Δ m Γ f u A B _ h hf hu ih =>
     intro i bind hi
     rw [getElem?_hide] at hi
     cases hΓ : Γ[i]? with
@@ -174,23 +175,23 @@ theorem lookup (h : At t a Δ m Γ s A) : ∀ (i : Nat) (bind : Bind), Γ[i]? = 
     | some bind₀ =>
       simp only [hΓ, Option.map_some, Option.some.injEq] at hi
       subst hi
-      obtain ⟨b, Δb, mb, Γb, body, B', hb, hat, hΔ, hle, hg, hl⟩ := ih i bind₀ hΓ
-      have hty : (hideBind A.order bind₀).ty = bind₀.ty := hideBind_ty _ _
-      refine ⟨b, Δb, mb, Γb, body, B', by simpa [binder] using hb, by rw [hty]; exact hat, ?_,
+      obtain ⟨b, Δb, mb, Γb, body, B', extra, hb, hat, hΔ, hle, hg, hl⟩ := ih i bind₀ hΓ
+      have hty : (hideBind A.rank bind₀).ty = bind₀.ty := hideBind_ty _ _
+      refine ⟨b, Δb, mb, Γb, body, B', extra, by simpa [binder] using hb, by rw [hty]; exact hat, ?_,
         by simp; omega, ?_, ?_⟩
       · rw [hΔ, argDepth_arg, show argDepth a + 1 - argDepth b = (argDepth a - argDepth b) + 1 by
           omega]
         rfl
       · intro hz
-        by_cases hid : (hideBind A.order bind₀).zone = .hid
+        by_cases hid : (hideBind A.rank bind₀).zone = .hid
         · rw [hid] at hz
           cases hz
         · rw [(hideBind_visible hid).1] at hz
           exact hg hz
       · intro hz
-        have hv := hideBind_visible (n := A.order) (b := bind₀) (by rw [hz]; decide)
+        have hv := hideBind_visible (n := A.rank) (b := bind₀) (by rw [hz]; decide)
         rw [hv.1] at hz
-        obtain ⟨hpos, hord⟩ := hl hz
+        obtain ⟨hpos, hrank⟩ := hl hz
         refine ⟨hpos, fun k C hk hC => ?_⟩
         rw [hty]
         cases k with
@@ -199,7 +200,7 @@ theorem lookup (h : At t a Δ m Γ s A) : ∀ (i : Nat) (bind : Bind), Γ[i]? = 
           subst hC
           exact hv.2 hz
         | succ k =>
-          exact hord k C (by simp only [argDepth_arg] at hk; omega) (by simpa using hC)
+          exact hrank k C (by simp only [argDepth_arg] at hk; omega) (by simpa using hC)
 
 end At
 
@@ -207,24 +208,24 @@ end At
 def varTy (t : Term) (o : Addr) : Option Ty :=
   (binderOf t o).bind fun b =>
     match t.sub b with
-    | some (.lam A _) => some A
+    | some (.lam A _) => some A.dom
     | _ => none
 
-/-- What is known about a variable occurrence of a locally safe term. -/
+/-- What is known about a variable occurrence of a rank-safe term. -/
 theorem At.var {t : Term} {o : Addr} {Δ : List Ty} {m : Bool} {Γ : List Bind} {i : Nat}
     {π : Path} {A : Ty} (h : At t o Δ m Γ (.var i π) A) :
-    ∃ b Δb mb Γb body B, binder o i = .inr b ∧ binderOf t o = some b ∧ varTy t o = some A ∧
-      At t b Δb mb Γb (.lam A body) (.arr A B) ∧
+    ∃ b Δb mb Γb body B extra, binder o i = .inr b ∧ binderOf t o = some b ∧ varTy t o = some A ∧
+      At t b Δb mb Γb (.lam ⟨A, extra⟩ body) (.arrow A B extra) ∧
       Δb = Δ.drop (argDepth o - argDepth b) ∧ argDepth b ≤ argDepth o ∧
       (0 < argDepth b → ∀ k C, k < argDepth o - argDepth b → Δ[k]? = some C →
-        C.order ≤ A.order) := by
+        C.rank ≤ A.rank) := by
   have hls := h.ls
   cases hls with
   | var hb hz =>
     rename_i bind
-    obtain ⟨b, Δb, mb, Γb, body, B, hbi, hat, hΔ, hle, hg, hl⟩ := h.lookup i bind hb
+    obtain ⟨b, Δb, mb, Γb, body, B, extra, hbi, hat, hΔ, hle, hg, hl⟩ := h.lookup i bind hb
     have hbo : binderOf t o = some b := by simp [binderOf, h.sub, hbi]
-    refine ⟨b, Δb, mb, Γb, body, B, hbi, hbo, by simp [varTy, hbo, hat.sub], hat, hΔ, hle, ?_⟩
+    refine ⟨b, Δb, mb, Γb, body, B, extra, hbi, hbo, by simp [varTy, hbo, hat.sub], hat, hΔ, hle, ?_⟩
     intro hpos
     cases hzone : bind.zone with
     | glob =>

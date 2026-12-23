@@ -1,4 +1,4 @@
-# Soundness of readback for the locally safe lambda calculus
+# Soundness of readback for the rank-safe lambda calculus
 
 *A summary of the Lean 4 formalization in this directory.*
 
@@ -11,15 +11,17 @@ light affine logic, on which the algorithm is sound, by means of a *context sema
 token machine whose input–output behaviour on the initial graph determines the normal form
 of the term.
 
-This development proves the same statement for a different class of terms, the *locally
-safe* simply typed lambda terms, which are defined by a condition on the orders of types and
-not by stratification. The main theorem (`soundness`) says: if $t_0$ is closed and locally
-safe, and the term $\mathsf{share}(t_0)$ carrying the initial sharing of $t_0$ reduces by
-beta steps, in any order, to a normal form $v$, then the context semantics of
-$\mathsf{share}(t_0)$ reads back as $v$.
+This development proves soundness of readback for the **rank-safe simply typed lambda
+calculus**. A term need only admit a consistent assignment of natural-number ranks to
+type occurrences. Ranks guide the proof; the token machine never consults them.
 
-The proof is checked by Lean 4.36 without Mathlib. It consists of about 8,300 lines, contains
-no `sorry`, and depends only on the axioms `propext`, `Classical.choice` and `Quot.sound`.
+The main theorem (`soundness_of_ranking`) says: if a closed term $t_0$ admits a ranking
+and $\mathsf{share}(t_0)$ reduces by beta steps, in any order, to a normal form $v$, then
+the context semantics of $\mathsf{share}(t_0)$ reads back as the pure lambda term of $v$.
+The theorem applies to the original term even if its supplied ranks fail the checker.
+
+The proof is checked by Lean 4.36 without Mathlib. It contains no `sorry` and depends
+only on the axioms `propext`, `Classical.choice` and `Quot.sound`.
 
 The method of [BCD], preservation of the context semantics along reduction, is not
 available here: three formulations of it are refuted in the development. The proof goes
@@ -29,21 +31,65 @@ through an auxiliary *pointer machine* that does not look at fan labels at all.
 
 All definitions live in the namespace `LSL`.
 
-### 1.1 Terms, types and local safety
+### 1.1 Terms, types and rank safety
 
-Types are simple types over one base type, $A, B ::= o \mid A \to B$, with
-$\mathrm{ord}(o) = 0$ and $\mathrm{ord}(A \to B) = \max(\mathrm{ord}(A) + 1, \mathrm{ord}(B))$.
-Terms are de Bruijn terms with a type on every binder
-([Formalization/LSL.lean](Formalization/LSL.lean)).
+Terms use de Bruijn indices and simple types $A,B ::= o \mid A \to B$. Assign a rank
+$r(A)\in\mathbb N$ to each **occurrence** of a type in a typing derivation. Equalities
+required by typing identify the entire ranked types: for instance, an argument must match
+the function domain, and all uses of a bound variable share its ranked type. Unrelated
+occurrences of the same simple type need not have the same rank.
 
-A variable is *local* if its binder lies inside an argument, and *global* otherwise. A term
-is *locally safe* if every argument of type $A$ mentions only those local variables whose
-type has order at least $\mathrm{ord}(A)$. In Lean this is a typing judgement
-`LS inArg Γ t A` in which the application rule checks the argument in a context where the
-local variables of order below $\mathrm{ord}(A)$ are hidden; `LocallySafe t A` is
-`LS false [] t A`. Global variables are never hidden. A checker `infer` is proved sound
-(`infer_sound`), and local safety is preserved by beta reduction in any position
-(`Step.safe`, `Steps.safe`).
+A variable is *local* if its binder lies inside an argument, and *global* otherwise.
+There are three constraints:
+
+| Where | Constraint |
+| --- | --- |
+| Function domain | $r(A\to B)>r(A)$ |
+| Function codomain | $r(A\to B)\ge r(B)$ |
+| Local $x:B$ free in an argument $u:A$ | $r(B)\ge r(A)$ |
+
+Global variables are exempt from the capture constraint. A closed term is **rank-safe**
+if such a ranking exists. For a fixed finite typing derivation one can draw an edge from
+the left to the right of each inequality. A strict edge inside a strongly connected
+component makes a ranking impossible. Otherwise collapse the components and assign each
+one the maximum number of strict edges on a path starting there. This gives a ranking.
+This graph algorithm is not part of the Lean development.
+
+**Certificates in Lean.** In [Formalization/LSL.lean](Formalization/LSL.lean), `Ty.base n`
+has rank $n$, and `Ty.arrow A B extra` has rank
+
+$$
+\max(r(A)+1,r(B))+\mathit{extra}.
+$$
+
+The increment is independent at each arrow. `Ty.domain_lt` and `Ty.codomain_le` prove
+the structural inequalities; `Ty.realize` proves that every admissible arrow rank can
+be represented. A lambda annotation `Ann` stores the parameter type and the increment
+of the **lambda's arrow**. The variable receives only the parameter type.
+
+`RankSafe t A` abbreviates the judgement `LS false [] t A` for a particular decoration.
+The application rule hides local variables of rank below the domain rank while checking
+the argument. `infer` checks the supplied decoration and infers its result type
+(`infer_sound`, `infer_complete`). It does not search for another decoration. Rank safety
+is preserved by sharing and by beta reduction in any position (`share_safe`, `Step.safe`,
+`Steps.safe`).
+
+**Existence versus checking.** [Formalization/Ranking.lean](Formalization/Ranking.lean)
+defines `AdmitsRanking t` by asking for a `RankSafe` witness with the same `Term.unrank`
+as `t`. This projection resets base ranks and arrow increments to zero, keeping simple
+types, variables and sharing paths. The resulting canonical ranks are the familiar type
+orders. Thus the previous locally safe calculus is a special case (`Ty.o`, `Ty.arr`).
+
+The inclusion is strict for fixed simple annotations. Consider
+
+$$
+\lambda h.\,h\,(\lambda x^o.\lambda k.\,k\,(\lambda y^o.x)).
+$$
+
+At canonical ranks, $x$ has rank zero but the argument $\lambda y.x$ has rank one.
+Assigning $r(x)=1$ and $r(y)=0$ leaves the argument at rank one and satisfies the
+capture constraint. [Formalization/ReadbackExamples.lean](Formalization/ReadbackExamples.lean)
+proves both rejection at canonical ranks and `AdmitsRanking` for `rankedCapture.unrank`.
 
 ### 1.2 Sharing paths
 
@@ -156,15 +202,24 @@ reduces to $H$; readback is correct on $Q$.
 The theorem of this development takes the place of the top row. It says that readback
 applied to the semantics of the initial graph yields the normal form, and it is proved
 without a step-by-step relation between the semantics of a term and of its reduct, which
-fails for locally safe terms (Section 3). Together with the bottom row it gives, on paper,
+fails for rank-safe terms (Section 3). Together with the bottom row it gives, on paper,
 that every graph reached from the initial graph by rewriting reads back as the normal form
-of the term. Whether rewriting terminates on the graphs of locally safe terms is not
+of the term. Whether rewriting terminates on the graphs of rank-safe terms is not
 addressed.
 
 ## 2. The theorem
 
 ```lean
-theorem soundness {t₀ v : Term} {A : Ty} (hsafe : LocallySafe t₀ A)
+theorem soundness_of_ranking {t₀ v : Term} (safe : AdmitsRanking t₀)
+  (hs : Steps (share t₀) v) (hn : ∀ v', ¬ Step v v') :
+  ReadsBack (share t₀) (erase v)
+```
+
+Neither the reduction nor the conclusion refers to the witness. The proof first works
+with a particular valid decoration:
+
+```lean
+theorem soundness {t₀ v : Term} {A : Ty} (hsafe : RankSafe t₀ A)
     (hs : Steps (share t₀) v) (hn : ∀ v', ¬ Step v v') :
     ReadsBack (share t₀) (erase v)
 ```
@@ -174,11 +229,13 @@ arbitrary: any sequence of beta steps that ends in a normal form. `soundness_lo`
 [Formalization/Soundness.lean](Formalization/Soundness.lean) is the special case of
 leftmost-outermost reduction.
 
-Local safety cannot be dropped. Two machine-checked examples in
+Rank safety cannot be dropped. Two machine-checked examples in
 [Formalization/ReadbackExamples.lean](Formalization/ReadbackExamples.lean):
 
 * The normal form $\lambda f.\, f\,(\lambda x.\, f\,(\lambda y.\, x))$ is typable but not
-  locally safe. Its two inner lambdas have the same address, and readback returns
+  rank-safe. Both arguments to $f$ have the same ranked type $A$. The outer lambda
+  requires $r(A)>r(x)$ and the inner capture requires $r(x)\ge r(A)$. Its two inner
+  lambdas have the same address, and readback returns
   $\lambda f.\, f\,(\lambda x.\, f\,(\lambda y.\, y))$.
 * For the term `forbidden`, with normal form $\lambda x.\, x$, readback of the shared term
   fails.
@@ -187,7 +244,7 @@ Local safety cannot be dropped. Two machine-checked examples in
 
 In [BCD] the reduction of proof-nets preserves the context semantics up to an ordering
 (Section 1.5). Beta steps on terms with paths are the counterpart of that reduction. For
-such steps, starting from `share t₀` with `t₀` locally safe,
+such steps, starting from `share t₀` with `t₀` rank-safe,
 [Formalization/Preservation.lean](Formalization/Preservation.lean) refutes three versions of
 the statement:
 
@@ -218,12 +275,14 @@ flowchart TD
   A2["readbackLifo<br/>returns are last-in-first-out"]
   P["reads_of_qreads<br/>pointer readback is token readback"]
   S["soundness"]
+  R["soundness_of_ranking<br/>forget the chosen ranking"]
   B1 --> B3
   B2 --> B3
   B3 --> P
   A1 --> P
   A2 --> P
   P --> S
+  S --> R
 ```
 
 ### 4.1 The pointer machine
@@ -270,7 +329,7 @@ The key step is `select_newest`: at a lambda, the stacks select the occurrence o
 exit to that lambda in the history. This is why the pointer machine with history must stop
 when a return is to an older exit: there the token machine may go elsewhere.
 
-**Returns are last-in-first-out.** It remains to show that on a locally safe term `pstep`
+**Returns are last-in-first-out.** It remains to show that on a rank-safe term `pstep`
 never yields `parted`. This is a statement about plain terms that mentions neither labels
 nor stacks.
 
@@ -286,12 +345,12 @@ which has three parts.
 
 1. The tape *fits* the type at the token (`Fits`): read from the top, $\mathsf q$ moves to
    the codomain and $\mathsf p(e)$ to the domain, which is the type of the variable of $e$.
-   So the orders of the exits on the tape itself lie below the order of that type.
+   Thus `Fits.rank` places every exit on the tape strictly below the rank of that type.
 2. The exits are *good* (`Good`, `Entries`): the entries saved under an exit have the types
-   of the arguments around its variable. Local safety enters through `At.var`
+   of the arguments around its variable. Rank safety enters through `At.var`
    ([Formalization/Typed.lean](Formalization/Typed.lean)): between an occurrence of a local
-   variable and its binder, every argument has a type of order at most that of the variable.
-   Therefore no exit under the exit of a local variable is from a variable of higher order
+   variable and its binder, every argument has a type of rank at most that of the variable.
+   Therefore no exit under the exit of a local variable is from a variable of higher rank
    (`below_tree`).
 3. The exit of a global variable is on the tape itself only at its top, and only while the
    token is on the spine, between the lambda of that variable and the argument matched with
@@ -303,7 +362,7 @@ p(d)$ built from the output $W\,\mathsf p(e)\,\mathsf q^{m}$ of that run; $d$ is
 exit that stands for the argument. The predicate `Point t U H` describes these start
 states, with the side condition that $i$ is smaller than the number of arguments of the
 type of the variable of $e$. Theorem `readbackLifo` extends the invariant to them: in every
-run of readback on a locally safe term, no return is out of order.
+run of readback on a rank-safe term, no return is out of order.
 
 ### 4.3 Part B: the pointer machine reads back the normal form
 
@@ -348,7 +407,7 @@ the exit and in the exits saved under it.
 
 The additional steps on $t$ are the passages from the redex into $M$ and back, and from an
 occurrence of $x$ into $N$ and back (`arrive`, `depart`). The simulation holds for all
-terms; neither typing nor local safety is assumed. Only the direction from the reduct to the
+terms; neither typing nor rank safety is assumed. Only the direction from the reduct to the
 term is proved, and only this direction is needed, because every condition of `QReads` is
 positive.
 
@@ -356,39 +415,54 @@ Since related tapes have the same sides, and related head variables have the sam
 (`loc_varTy`), `QReads` is transported backwards along a step (`qreads_beta`) and along a
 reduction (`qreads_steps`).
 
-**Normal forms.** A closed, locally safe normal form reads back as itself with the pointer
+**Normal forms.** A closed, rank-safe normal form reads back as itself with the pointer
 machine (`normal_qreads`, [Formalization/QNormal.lean](Formalization/QNormal.lean)). The
 proof is by induction on the normal form, with the invariant that from each address $c$ the
 machine, with the log that belongs to $c$, reaches the root with a known tape $W$, and from
-the root with $W$ returns to $c$ (`QTop`). Local safety is used once, to show that `resolve`
+the root with $W$ returns to $c$ (`QTop`). Rank safety is used once, to show that `resolve`
 finds the right enclosing point: a variable that is visible in an argument of type $\tau$
-has order at least $\mathrm{ord}(\tau)$, whereas a variable of an enclosing point with the
-same address as that argument would have a type that is a proper part of $\tau$. The first
-example of Section 2 shows that this step fails without local safety.
+has rank at least $r(\tau)$. If the enclosing point had the same address, the variable's
+type would be reached from $\tau$ by following zero or more codomains and then one domain.
+Its rank would therefore be strictly smaller (`tyAt_rank`). The first example of Section 2
+shows that this step fails without rank safety.
 
 ### 4.4 Assembly
 
-Let $t_0$ be locally safe and let $\mathsf{share}(t_0)$ reduce to the normal form $v$.
+Let $t_0$ be rank-safe and let $\mathsf{share}(t_0)$ reduce to the normal form $v$.
 
-1. $v$ is locally safe (`reduct_safe`), so `QReads v [] [] (erase v)` by `normal_qreads`.
+1. $v$ is rank-safe (`reduct_safe`), so `QReads v [] [] (erase v)` by `normal_qreads`.
 2. `QReads (share t₀) [] [] (erase v)` by `qreads_steps`.
-3. `share t₀` is locally safe, `Distinct` and `Apart`. By `readbackLifo`, each run of
+3. `share t₀` is rank-safe, `Distinct` and `Apart`. By `readbackLifo`, each run of
    `qstep` that step 2 provides is a run of `pstep` (`prun_of_qeval`), hence a run of the
    token machine (`run_of_prun`). Where `qstep` stops with an empty tape, the token machine
    is stuck (`stuck_of_starved`). This gives `Reads` point by point (`reads_of_qreads`).
 
+### 4.5 Forgetting the ranking
+
+Choose a witness for `AdmitsRanking t₀`. Initial sharing commutes with `unrank`
+(`Ranking.share_unrank`), so `Ranking.lift_steps` lifts the given reduction to the
+witness. Any further step there would lift back to a step from $v$, contradicting
+normality. Apply `soundness` to the witness. The two final terms have the same erasure,
+and the initial terms give identical token runs (`Ranking.run_unrank`). In particular,
+both the successful queries and all shorter unsuccessful queries agree. `Ranking.reads`
+therefore transfers readback to the original term.
+
 ## 5. Where the hypotheses are used
 
-| Ingredient | Typing | Local safety | Labels |
+| Ingredient | Typing | Rank safety | Labels |
 | --- | --- | --- | --- |
 | Simulation of a beta step (`sim_next`, `beta_out`) | no | no | no |
 | Token machine follows pointer machine (`follows`) | no | no | `Distinct`, `Apart` |
 | Returns are last-in-first-out (`readbackLifo`) | yes | yes | no |
 | Normal forms (`normal_qreads`) | yes | yes | no |
 | Safety along reduction (`Steps.safe`) | yes | yes | no |
+| Transport between decorations (`Ranking.lift_steps`, `Ranking.reads`) | no | no | no |
 
 ## 6. Scope and limitations
 
+* **Rank inference and data.** The proof assumes existence of a ranking, not a particular
+  algorithm for finding it. The source-level rules for algebraic data and their Scott
+  translation in [notes.md](notes.md) are research proposals, not part of the theorem.
 * **Sharing graphs.** The development has terms with sharing paths in place of graphs, and
   no model of graph rewriting. The theorem concerns the context semantics of the initial
   graph. The correspondence between terms with paths and graphs, and the preservation of the
@@ -401,7 +475,7 @@ Let $t_0$ be locally safe and let $\mathsf{share}(t_0)$ reduce to the normal for
   one result, and that the executable `readback` finds it with enough fuel, are not proved.
 * **Open statements, not used by the theorem.**
   * `PointerSound`: readback with the pointer machine in which variables are resolved by
-    exits gives the normal form of every typed term, locally safe or not. It holds in all
+    exits gives the normal form of every typed term, rank-safe or not. It holds in all
     tests.
   * `LOPreservation` and `KeepPreservation`: readback with the token machine is preserved
     backwards along each step of a leftmost-outermost reduction, or of a reduction that
@@ -412,15 +486,15 @@ Let $t_0$ be locally safe and let $\mathsf{share}(t_0)$ reduce to the normal for
 
 | File | Content |
 | --- | --- |
-| [Formalization/LSL.lean](Formalization/LSL.lean) | terms, typing, local safety, beta reduction |
+| [Formalization/LSL.lean](Formalization/LSL.lean) | terms, typing, rank safety, beta reduction |
 | [Formalization/Sharing.lean](Formalization/Sharing.lean) | initial sharing |
-| [Formalization/Safety.lean](Formalization/Safety.lean) | local safety is preserved by reduction and by `share` |
+| [Formalization/Safety.lean](Formalization/Safety.lean) | rank safety is preserved by reduction and by `share` |
 | [Formalization/Token.lean](Formalization/Token.lean) | the token machine |
 | [Formalization/Readback.lean](Formalization/Readback.lean) | readback; an executable version |
 | [Formalization/NormalForm.lean](Formalization/NormalForm.lean) | addresses; token readback of a normal form |
 | [Formalization/Coherence.lean](Formalization/Coherence.lean) | clashing paths, `Distinct` |
 | [Formalization/Pointer.lean](Formalization/Pointer.lean) | the pointer machine; `follows`; `share_apart`; the order of live exits |
-| [Formalization/Typed.lean](Formalization/Typed.lean) | types at addresses; local safety as a fact about orders |
+| [Formalization/Typed.lean](Formalization/Typed.lean) | types at addresses; rank safety as a fact about ranks |
 | [Formalization/FirstRun.lean](Formalization/FirstRun.lean) | the invariant; `readbackLifo` |
 | [Formalization/PointerReadback.lean](Formalization/PointerReadback.lean) | the machine without history; a tested translation of states |
 | [Formalization/SubstAddr.lean](Formalization/SubstAddr.lean) | addresses under substitution; `Redex` |
@@ -429,6 +503,7 @@ Let $t_0$ be locally safe and let $\mathsf{share}(t_0)$ reduce to the normal for
 | [Formalization/QReads.lean](Formalization/QReads.lean) | pointer readback; transport along reduction |
 | [Formalization/QNormal.lean](Formalization/QNormal.lean) | pointer readback of a normal form |
 | [Formalization/PointerSound.lean](Formalization/PointerSound.lean) | projection to the token machine; `soundness` |
+| [Formalization/Ranking.lean](Formalization/Ranking.lean) | `AdmitsRanking`, transport between decorations, `soundness_of_ranking` |
 | [Formalization/Soundness.lean](Formalization/Soundness.lean) | `soundness_lo` |
 | [Formalization/Preservation.lean](Formalization/Preservation.lean) | the refuted preservation statements |
 | [Formalization/Keep.lean](Formalization/Keep.lean) | reduction that keeps erased arguments |
@@ -445,7 +520,8 @@ and, in a file that imports `Formalization`,
 
 ```lean
 #print axioms LSL.soundness
--- 'LSL.soundness' depends on axioms: [propext, Classical.choice, Quot.sound]
+#print axioms LSL.soundness_of_ranking
+-- Both depend only on [propext, Classical.choice, Quot.sound].
 ```
 
 ## References

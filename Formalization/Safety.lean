@@ -1,7 +1,7 @@
 import Formalization.Sharing
 
 /-!
-# Local safety is preserved by beta reduction
+# Rank safety is preserved by beta reduction
 
 `Step.safe` is subject reduction for `LS`. Outside all arguments it needs a context without
 local variables: with `y : o` local and `f` global, `(λx. f (λz. x)) y` is safe outside an
@@ -13,7 +13,7 @@ namespace LSL
 /-! ## Comparing contexts -/
 
 def hideBind (n : Nat) (b : Bind) : Bind :=
-  if b.zone = .loc ∧ b.ty.order < n then { b with zone := .hid } else b
+  if b.zone = .loc ∧ b.ty.rank < n then { b with zone := .hid } else b
 
 theorem hide_eq (n : Nat) (Γ : List Bind) : hide n Γ = Γ.map (hideBind n) := rfl
 
@@ -22,7 +22,7 @@ theorem getElem?_hide (n : Nat) (Γ : List Bind) (i : Nat) :
   rw [hide_eq, List.getElem?_map]
 
 theorem hideBind_visible {n : Nat} {b : Bind} (h : (hideBind n b).zone ≠ .hid) :
-    hideBind n b = b ∧ (b.zone = .loc → n ≤ b.ty.order) := by
+    hideBind n b = b ∧ (b.zone = .loc → n ≤ b.ty.rank) := by
   unfold hideBind at h ⊢
   split
   · rename_i hc
@@ -30,7 +30,7 @@ theorem hideBind_visible {n : Nat} {b : Bind} (h : (hideBind n b).zone ≠ .hid)
   · rename_i hc
     exact ⟨rfl, fun hl => Nat.le_of_not_lt fun hlt => hc ⟨hl, hlt⟩⟩
 
-theorem hideBind_keep {n : Nat} {b : Bind} (h : b.zone = .loc → n ≤ b.ty.order) :
+theorem hideBind_keep {n : Nat} {b : Bind} (h : b.zone = .loc → n ≤ b.ty.rank) :
     hideBind n b = b := by
   unfold hideBind
   split
@@ -45,7 +45,7 @@ def Bind.le (b b' : Bind) : Prop :=
 theorem Bind.le_refl (b : Bind) : b.le b := .inr ⟨rfl, .inl rfl⟩
 
 theorem le_hideBind {n : Nat} {b b' : Bind} (h : b.le b')
-    (hord : b.zone = .loc → n ≤ b.ty.order) : b.le (hideBind n b') := by
+    (hrank : b.zone = .loc → n ≤ b.ty.rank) : b.le (hideBind n b') := by
   rcases h with h | ⟨hty, hz⟩
   · exact .inl h
   · have hkeep : hideBind n b' = b' := by
@@ -53,7 +53,7 @@ theorem le_hideBind {n : Nat} {b b' : Bind} (h : b.le b')
       intro hl
       rcases hz with hz | hz
       · rw [hty]
-        exact hord (hz ▸ hl)
+        exact hrank (hz ▸ hl)
       · rw [hz] at hl
         cases hl
     rw [hkeep]
@@ -69,9 +69,9 @@ theorem hideBind_mono {n : Nat} {b b' : Bind} (h : b.le b') :
     (hideBind n b).le (hideBind n b') := by
   by_cases hv : (hideBind n b).zone = .hid
   · exact .inl hv
-  · obtain ⟨he, hord⟩ := hideBind_visible hv
+  · obtain ⟨he, hrank⟩ := hideBind_visible hv
     rw [he]
-    exact le_hideBind h hord
+    exact le_hideBind h hrank
 
 /-! ## Shifting and grafting -/
 
@@ -107,7 +107,7 @@ theorem shift_safe {m : Bool} {Γ : List Bind} {t : Term} {A : Ty} (h : LS m Γ 
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hb
       subst hb
-      refine ⟨⟨A, zoneOf m'⟩, by simp, ?_⟩
+      refine ⟨⟨A.dom, zoneOf m'⟩, by simp, ?_⟩
       cases m with
       | true =>
         cases m' with
@@ -128,7 +128,7 @@ theorem shift_safe {m : Bool} {Γ : List Bind} {t : Term} {A : Ty} (h : LS m Γ 
         simp only [Nat.add_lt_add_iff_right, hk, ite_false]
         rw [show k + 1 + d = (k + d) + 1 by omega, List.getElem?_cons_succ]
         exact hb'
-  | @app m Γ A B t u _ _ iht ihu =>
+  | @app m Γ A B t u _ _ _ iht ihu =>
     intro m' Γ' d c hm hΓ
     simp only [shift]
     refine LS.app (iht m' Γ' d c hm hΓ) (ihu true _ d c (fun h => h) ?_)
@@ -140,7 +140,7 @@ theorem shift_safe {m : Bool} {Γ : List Bind} {t : Term} {A : Ty} (h : LS m Γ 
       simp only [hb0, Option.map_some, Option.some.injEq] at hb
       subst hb
       obtain ⟨b', hb', hle⟩ := hΓ i b0 hb0
-      exact ⟨hideBind A.order b', by rw [getElem?_hide, hb']; rfl, hideBind_mono hle⟩
+      exact ⟨hideBind A.rank b', by rw [getElem?_hide, hb']; rfl, hideBind_mono hle⟩
 
 theorem graft_safe {m : Bool} {Γ : List Bind} {t : Term} {A : Ty} (π : Path)
     (h : LS m Γ t A) : ∀ c : Nat, LS m Γ (graft π c t) A := by
@@ -168,7 +168,7 @@ structure SubstCtx (Γu : List Bind) (A : Ty) (j : Nat) (Γ Γ' : List Bind) : P
   here : ∀ b, Γ[j]? = some b → b.zone ≠ .hid →
     b.ty = A ∧ (∀ (i : Nat) (c : Bind), Γu[i]? = some c → ∃ c', Γ'[i + j]? = some c' ∧ c.le c') ∧
       (∀ (i : Nat) (c : Bind), Γu[i]? = some c → c.zone = .loc →
-        b.zone = .loc ∧ A.order ≤ c.ty.order)
+        b.zone = .loc ∧ A.rank ≤ c.ty.rank)
 
 theorem SubstCtx.under_lam {Γu : List Bind} {A : Ty} {j : Nat} {Γ Γ' : List Bind}
     (x : Bind) (h : SubstCtx Γu A j Γ Γ') : SubstCtx Γu A (j + 1) (x :: Γ) (x :: Γ') where
@@ -204,14 +204,14 @@ theorem SubstCtx.under_arg {Γu : List Bind} {A : Ty} {j : Nat} {Γ Γ' : List B
     | some b0 =>
       simp only [hb0, Option.map_some, Option.some.injEq] at hb
       subst hb
-      obtain ⟨he, hord⟩ := hideBind_visible hz
+      obtain ⟨he, hrank⟩ := hideBind_visible hz
       rw [he] at hz ⊢
       obtain ⟨hty, hu, hloc⟩ := h.here b0 hb0 hz
       refine ⟨hty, fun i c hc => ?_, hloc⟩
       obtain ⟨c', hc', hle⟩ := hu i c hc
       refine ⟨hideBind n c', by rw [getElem?_hide, hc']; rfl, le_hideBind hle fun hl => ?_⟩
       obtain ⟨hbl, hAc⟩ := hloc i c hc hl
-      have hn := hord hbl
+      have hn := hrank hbl
       rw [hty] at hn
       omega
 
@@ -279,12 +279,12 @@ theorem Step.safe {t t' : Term} (st : Step t t') :
           | some c0 =>
             simp only [hc0, Option.map_some, Option.some.injEq] at hc
             subst hc
-            have hv : (hideBind A.order c0).zone ≠ .hid := by
+            have hv : (hideBind A.dom.rank c0).zone ≠ .hid := by
               rw [hl]
               decide
-            obtain ⟨he, hord⟩ := hideBind_visible hv
+            obtain ⟨he, hrank⟩ := hideBind_visible hv
             rw [he] at hl ⊢
-            refine ⟨?_, hord hl⟩
+            refine ⟨?_, hrank hl⟩
             cases m with
             | true => rfl
             | false => exact absurd hl (hΓ rfl i c0 hc0)
@@ -314,7 +314,7 @@ theorem Step.safe {t t' : Term} (st : Step t t') :
     | app hf hu => exact LS.app hf (ih true _ _ (fun h => by cases h) hu)
 
 theorem Steps.safe {t t' : Term} (st : Steps t t') :
-    ∀ A : Ty, LocallySafe t A → LocallySafe t' A := by
+    ∀ A : Ty, RankSafe t A → RankSafe t' A := by
   induction st with
   | refl => exact fun _ h => h
   | tail _ s ih =>
@@ -336,13 +336,13 @@ theorem shareAux_safe : ∀ (t : Term) (env : List (Nat × Nat)) (seen : List Na
     cases h with
     | app ht hu => exact LS.app (shareAux_safe t _ _ _ _ _ _ ht) (shareAux_safe u _ _ _ _ _ _ hu)
 
-theorem share_safe {t : Term} {A : Ty} (h : LocallySafe t A) : LocallySafe (share t) A :=
+theorem share_safe {t : Term} {A : Ty} (h : RankSafe t A) : RankSafe (share t) A :=
   shareAux_safe t [] [] 0 false [] A h
 
-/-- Every term along the reduction of a locally safe term with its initial sharing is
-locally safe. -/
-theorem reduct_safe {t₀ t : Term} {A : Ty} (h : LocallySafe t₀ A) (hs : Steps (share t₀) t) :
-    LocallySafe t A :=
+/-- Every term along the reduction of a rank-safe term with its initial sharing is
+rank-safe. -/
+theorem reduct_safe {t₀ t : Term} {A : Ty} (h : RankSafe t₀ A) (hs : Steps (share t₀) t) :
+    RankSafe t A :=
   hs.safe A (share_safe h)
 
 end LSL

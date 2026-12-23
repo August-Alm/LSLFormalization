@@ -58,11 +58,11 @@ def randTy : Nat → Gen Ty
 
 /-- The argument types with which a variable of type `T` reaches `A`. -/
 def argsTo (A : Ty) : Ty → List (List Ty)
-  | .o => []
-  | .arr B C => (if C = A then [[B]] else []) ++ (argsTo A C).map (B :: ·)
+  | .base _ => []
+  | .arrow B C _ => (if C = A then [[B]] else []) ++ (argsTo A C).map (B :: ·)
 
 /-- A term of type `A` in context `Γ`, of size about `fuel`; it is typed but need not be
-locally safe. -/
+rank-safe. -/
 partial def gen (fuel : Nat) (Γ : List Ty) (A : Ty) : Gen (Option Term) := do
   let vars := (List.range Γ.length).filter fun i => Γ[i]? == some A
   let pickVar : Gen (Option Term) := do
@@ -71,10 +71,10 @@ partial def gen (fuel : Nat) (Γ : List Ty) (A : Ty) : Gen (Option Term) := do
       pure (some (.var vars[k]! []))
   let mkLam : Gen (Option Term) :=
     match A with
-    | .arr B C => do
+    | .arrow B C extra => do
       let b ← gen (fuel - 1) (B :: Γ) C
-      pure (b.map (.lam B))
-    | .o => pure none
+      pure (b.map (.lam ⟨B, extra⟩))
+    | .base _ => pure none
   let varOrLam : Gen (Option Term) := do
     match ← pickVar with
     | some v => pure (some v)
@@ -85,12 +85,12 @@ partial def gen (fuel : Nat) (Γ : List Ty) (A : Ty) : Gen (Option Term) := do
     if r < 2 && !vars.isEmpty then pickVar
     else if r < 3 then
       match A with
-      | .arr (.arr B B') (.arr B'' B''') =>
+      | .arrow (.arrow B B' 0) (.arrow B'' B''' 0) 0 =>
         if B = B' ∧ B = B'' ∧ B = B''' then
           pure (some (Examples.numeral B (1 + (← rnd 3))))
         else mkLam
       | _ => mkLam
-    else if r < 6 && A != .o then mkLam
+    else if r < 6 && (A matches .arrow ..) then mkLam
     else if r < 9 then
       let cands := (List.range Γ.length).flatMap fun i =>
         match Γ[i]? with
@@ -262,8 +262,8 @@ def familyTests (seed n fuel : Nat) (mode : Mode) : IO Unit := do
       if isSafe && shown < 3 then
         shown := shown + 1
         IO.println s!"wrong readback: from {pp 0 t₀}\n  at {pp 0 b}"
-  IO.println s!"locally safe: {safe.show}"
-  IO.println s!"not locally safe: {notSafe.show}"
+  IO.println s!"rank-safe: {safe.show}"
+  IO.println s!"not rank-safe: {notSafe.show}"
 
 /-- Reads back every term reachable from `share t₀`, up to `limit` terms. -/
 def explore (mode : Mode) (t₀ : Term) (limit : Nat) : IO Unit := do
@@ -354,9 +354,9 @@ def returnTests (seed n fuel : Nat) : IO Unit := do
   let line (x : Nat × Nat × Nat × Nat) : String :=
     s!"{x.1} terms read, {x.2.1} with a return to another occurrence; " ++
     s!"{x.2.2.1} returns, {x.2.2.2} to another occurrence"
-  IO.println s!"locally safe: {line safe}"
-  IO.println s!"not locally safe: {line notSafe}"
-  if let some t := witness then IO.println s!"a locally safe example: {pp 0 t}"
+  IO.println s!"rank-safe: {line safe}"
+  IO.println s!"not rank-safe: {line notSafe}"
+  if let some t := witness then IO.println s!"a rank-safe example: {pp 0 t}"
 
 /-! ## Counterparts: the machine against a machine with pointers
 
@@ -364,7 +364,7 @@ The reference machine does not use the sharing paths. When the token leaves a va
 its binder it records the occurrence (a pointer) and comes back to exactly that occurrence.
 Its log has one entry for each argument around the token: how that argument was entered.
 This is the usual interaction abstract machine for lambda terms, and it reads every term back
-correctly, locally safe or not.
+correctly, rank-safe or not.
 
 Both machines run together. Each entry that the machine of the library pushes on a stack is
 tagged with the exit that pushed it. A return is *foreign* if it pops an entry of another
@@ -447,7 +447,7 @@ structure Tally where
   bottomUp : Bool := false
   blocked : Bool := false
   globalOnTape : Bool := false
-  orderGap : Bool := false
+  rankGap : Bool := false
   /-- How pairs of exits to one binder were found to lie; see `pairClasses`. -/
   classes : List String := []
 
@@ -583,8 +583,8 @@ def pairClasses (t : Term) (s : Both) : List String := Id.run do
 * `blocked`: the state is not `PState.Clear`: the token leaves for a lambda or comes back to
   one while another exit to it lies under the tape;
 * `globalOnTape`: inside an argument, the exit of a global variable lies on the tape itself;
-* `orderGap`: in the two situations of `blocked`, some exit under the tape belongs to a
-  variable whose order is not below that of the variable of the lambda concerned. -/
+* `rankGap`: in the two situations of `blocked`, some exit under the tape belongs to a
+  variable whose rank is not below that of the variable of the lambda concerned. -/
 def inspect (t : Term) (s : Both) : StateM Tally Unit := do
   let onTape := s.tape.filterMap fun | .p l => some l | .q => none
   let underTape := keyed t (onTape.flatMap Logged.tree)
@@ -602,23 +602,23 @@ def inspect (t : Term) (s : Both) : StateM Tally Unit := do
     | .down a => a
     | .up a => a
   if argDepth here > 0 && onTape.any isGlobal then modify fun c => { c with globalOnTape := true }
-  let orderAt (b : Addr) : Nat := match t.sub b with
-    | some (.lam A _) => A.order
+  let rankAt (b : Addr) : Nat := match t.sub b with
+    | some (.lam A _) => A.dom.rank
     | _ => 0
-  let orders (ls : List Logged) : List Nat :=
-    (ls.flatMap Logged.tree).filterMap fun l => (binderOf t l.occ).map orderAt
+  let ranks (ls : List Logged) : List Nat :=
+    (ls.flatMap Logged.tree).filterMap fun l => (binderOf t l.occ).map rankAt
   match s.pos with
   | .down a =>
     match t.sub a, s.tape with
     | some (.var _ _), _ =>
       if let some b := binderOf t a then
         if underTape.any (·.1 == b) then modify fun c => { c with blocked := true }
-        if (orders onTape).any (· ≥ orderAt b) then modify fun c => { c with orderGap := true }
+        if (ranks onTape).any (· ≥ rankAt b) then modify fun c => { c with rankGap := true }
     | some (.lam _ _), .p _ :: T =>
       let below := keyed t ((T.filterMap fun | .p l => some l | .q => none).flatMap Logged.tree)
       if below.any (·.1 == a) then modify fun c => { c with blocked := true }
-      if (orders (T.filterMap fun | .p l => some l | .q => none)).any (· ≥ orderAt a) then
-        modify fun c => { c with orderGap := true }
+      if (ranks (T.filterMap fun | .p l => some l | .q => none)).any (· ≥ rankAt a) then
+        modify fun c => { c with rankGap := true }
     | _, _ => pure ()
   | .up _ => pure ()
   for c in pairClasses t s do
@@ -700,7 +700,7 @@ structure Compared where
   bottomUp : Nat := 0
   blocked : Nat := 0
   globalOnTape : Nat := 0
-  orderGap : Nat := 0
+  rankGap : Nat := 0
   classes : Std.HashMap String Nat := {}
 
 def Compared.add (c : Compared) (nf : Tm) (r : Option Tm × Tally) : Compared :=
@@ -721,7 +721,7 @@ def Compared.add (c : Compared) (nf : Tm) (r : Option Tm × Tally) : Compared :=
     bottomUp := c.bottomUp + count tally.bottomUp
     blocked := c.blocked + count tally.blocked
     globalOnTape := c.globalOnTape + count tally.globalOnTape
-    orderGap := c.orderGap + count tally.orderGap
+    rankGap := c.rankGap + count tally.rankGap
     classes := tally.classes.foldl (fun m k => m.insert k (m.getD k 0 + 1)) c.classes }
 
 def Compared.show (c : Compared) : String :=
@@ -730,7 +730,7 @@ def Compared.show (c : Compared) : String :=
   s!"foreign {c.foreign}\n    terms in which a candidate invariant fails: tapeTwice " ++
   s!"{c.tapeTwice}, logOrder {c.logOrder}, tapeThenLog {c.tapeThenLog}, logThenTape " ++
   s!"{c.logThenTape}, underTape {c.underTape}, notNewest {c.notNewest}, bottomUp " ++
-  s!"{c.bottomUp}, blocked {c.blocked}, globalOnTape {c.globalOnTape}, orderGap {c.orderGap}"
+  s!"{c.bottomUp}, blocked {c.blocked}, globalOnTape {c.globalOnTape}, rankGap {c.rankGap}"
 
 /-- Compares the machines on `share t₀` and on the terms of one reduction that keeps erased
 arguments. -/
@@ -759,16 +759,16 @@ def counterpartTests (seed n fuel : Nat) (family : Bool) : IO Unit := do
       let r := compareMachines t
       if isSafe then reducts := (reducts.1.add nf r, reducts.2)
       else reducts := (reducts.1, reducts.2.add nf r)
-  IO.println s!"initial sharing, locally safe: {initial.1.show}"
-  IO.println s!"initial sharing, not locally safe: {initial.2.show}"
-  IO.println s!"reducts, locally safe: {reducts.1.show}"
-  IO.println s!"reducts, not locally safe: {reducts.2.show}"
+  IO.println s!"initial sharing, rank-safe: {initial.1.show}"
+  IO.println s!"initial sharing, not rank-safe: {initial.2.show}"
+  IO.println s!"reducts, rank-safe: {reducts.1.show}"
+  IO.println s!"reducts, not rank-safe: {reducts.2.show}"
   IO.println "pairs of live exits to one binder (terms in which the case occurs: initial safe, initial unsafe, reducts safe):"
   let keys := (initial.1.classes.toList ++ initial.2.classes.toList ++ reducts.1.classes.toList).map (·.1)
   for k in keys.eraseDups.toArray.qsort (· < ·) do
     IO.println s!"  {k}: {initial.1.classes.getD k 0}, {initial.2.classes.getD k 0}, {reducts.1.classes.getD k 0}"
   if let some t := witness then
-    IO.println s!"a locally safe term whose initial sharing has one: {pp 0 (share t)}"
+    IO.println s!"a rank-safe term whose initial sharing has one: {pp 0 (share t)}"
 
 def knownCounterparts : IO Unit := do
   for (name, t₀) in [("self-application", Examples.selfApplication),

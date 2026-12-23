@@ -139,7 +139,7 @@ theorem withArg_append_right (r e : Addr) : ∀ (k : Nat) (σ L : List Exit),
 
 /-! ## Kinds and binders -/
 
-theorem kind_lam {s : Term} {A : Ty} (h : s.kind = .lam A) : ∃ b, s = .lam A b := by
+theorem kind_lam {s : Term} {A : Ann} (h : s.kind = .lam A) : ∃ b, s = .lam A b := by
   cases s with
   | var _ _ => simp [Term.kind] at h
   | lam B b =>
@@ -221,7 +221,7 @@ theorem binder_above {o b : Addr} {i : Nat} (h : binder o i = .inr b) :
 
 section
 
-variable {t : Term} {r : Addr} {A : Ty} {M N : Term} {t' : Term}
+variable {t : Term} {r : Addr} {A : Ann} {M N : Term} {t' : Term}
 
 theorem Loc.ins_le {a' a : Addr} {k : Nat} {e : Addr} (hloc : Loc t r M N a' a (some (k, e))) :
     k + argDepth e ≤ argDepth a' := by
@@ -537,7 +537,7 @@ theorem sim_return (h : Redex t r A M N t') {a' a : Addr} {ins : Option (Nat × 
     {T' T : List Item} {L' L : List Exit} (hloc : Loc t r M N a' a ins)
     (hT : List.Forall₂ (ItemSim t t' r M N) T' T)
     (hL : LogSim (List.Forall₂ (ExitSim t t' r M N)) r ins L' L)
-    (hlen : L'.length = argDepth a') {A₀ : Ty} {b₀ : Term} (hs : t.sub a = some (.lam A₀ b₀))
+    (hlen : L'.length = argDepth a') {A₀ : Ann} {b₀ : Term} (hs : t.sub a = some (.lam A₀ b₀))
     {E' E : Exit} (hE : ExitSim t t' r M N E' E) (hbe : binderOf t' E'.occ = some a') :
     ∃ k s₂, 0 < k ∧ qiter t k ⟨.down a, .p E :: T, L⟩ = some s₂ ∧
       Sim t t' r M N ⟨.up E'.occ, T', E'.saved ++ L'⟩ s₂ := by
@@ -764,7 +764,7 @@ theorem sim_done (h : Redex t r A M N t') {s' s : QState} {T' : List Item}
 /-- The machine has stopped with an empty tape: at a lambda, or on the way up from a
 function. -/
 inductive Starved (t : Term) : QState → Prop
-  | lam {a : Addr} {A : Ty} {b : Term} {L : List Exit} : t.sub a = some (.lam A b) →
+  | lam {a : Addr} {A : Ann} {b : Term} {L : List Exit} : t.sub a = some (.lam A b) →
       Starved t ⟨.down a, [], L⟩
   | fn {a : Addr} {L : List Exit} : Starved t ⟨.up (.fn :: a), [], L⟩
 

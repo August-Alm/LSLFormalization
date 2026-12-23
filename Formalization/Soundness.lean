@@ -6,7 +6,7 @@ import Formalization.PointerSound
 # Soundness for the leftmost-outermost reduction
 
 The term with its initial sharing reads back as the normal form that the leftmost-outermost
-reduction of a locally safe term reaches (`soundness_lo`, from `soundness` in
+reduction of a rank-safe term reaches (`soundness_lo`, from `soundness` in
 `PointerSound.lean`).
 
 An earlier route went through the conjecture `LOPreservation`: readback is preserved
@@ -36,12 +36,12 @@ theorem normal_of_beta?_none : ∀ t : Term, beta? t = none → ∀ t', ¬ Step 
       | appR hs => exact normal_of_beta?_none u (by simpa [hf] using hb) _ hs
 
 theorem soundness_of_loPreservation (conj : LOPreservation) {t₀ t : Term} {A : Ty}
-    (hsafe : LocallySafe t₀ A) (hs : LOSteps (share t₀) t) (hnormal : beta? t = none) :
+    (hsafe : RankSafe t₀ A) (hs : LOSteps (share t₀) t) (hnormal : beta? t = none) :
     ReadsBack (share t₀) (erase t) :=
   ReadsBack.of_loSteps conj hsafe hs
     (reduct_readsBack hsafe hs.steps (normal_of_beta?_none t hnormal))
 
-theorem soundness_lo {t₀ t : Term} {A : Ty} (hsafe : LocallySafe t₀ A)
+theorem soundness_lo {t₀ t : Term} {A : Ty} (hsafe : RankSafe t₀ A)
     (hs : LOSteps (share t₀) t) (hnormal : beta? t = none) : ReadsBack (share t₀) (erase t) :=
   soundness hsafe hs.steps (normal_of_beta?_none t hnormal)
 

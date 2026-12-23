@@ -133,7 +133,7 @@ theorem sub_subst (N : Term) : ∀ (e : Addr) (M : Term) (j : Nat) (s : Term), M
 
 inductive Kind where
   | var (i : Nat)
-  | lam (A : Ty)
+  | lam (A : Ann)
   | app
   deriving DecidableEq
 
@@ -175,7 +175,7 @@ theorem kind_subst (N : Term) (k : Nat) : ∀ s : Term, s.kind ≠ .var k → (s
 
 /-! ## Contracting a redex -/
 
-theorem contractAt_sub : ∀ (ρ : List Dir) (t t' : Term) {A : Ty} {M N : Term},
+theorem contractAt_sub : ∀ (ρ : List Dir) (t t' : Term) {A : Ann} {M N : Term},
     contractAt t ρ = some t' → t.sub ρ.reverse = some (.app (.lam A M) N) →
       ∀ e : Addr, t'.sub (e ++ ρ.reverse) = (subst 0 N M).sub e
   | [], t, t', A, M, N, hc, hs, e => by
@@ -306,13 +306,13 @@ theorem contractAt_kind : ∀ (ρ α : List Dir) (t t' : Term), contractAt t ρ 
           | arg => simpa [Term.sub, Term.child] using contractAt_kind ρ α u u' hb (hpre rfl)
 
 /-- The redex `(λ M) N` at the address `r` of `t`, and its reduct `t'`. -/
-structure Redex (t : Term) (r : Addr) (A : Ty) (M N : Term) (t' : Term) : Prop where
+structure Redex (t : Term) (r : Addr) (A : Ann) (M N : Term) (t' : Term) : Prop where
   sub : t.sub r = some (.app (.lam A M) N)
   con : contractAt t r.reverse = some t'
 
 namespace Redex
 
-variable {t : Term} {r : Addr} {A : Ty} {M N : Term} {t' : Term}
+variable {t : Term} {r : Addr} {A : Ann} {M N : Term} {t' : Term}
 
 theorem sub_body (h : Redex t r A M N t') (e : Addr) :
     t.sub (e ++ .body :: .fn :: r) = M.sub e := by

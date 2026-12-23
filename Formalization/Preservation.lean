@@ -7,7 +7,7 @@ import Formalization.Examples
 # How beta reduction acts on the context semantics
 
 The paper proves soundness from the fact that a reduction step of a proof net preserves the
-context semantics: whatever the reduct outputs, the original outputs too. For locally safe
+context semantics: whatever the reduct outputs, the original outputs too. For rank-safe
 terms three versions of that statement are false:
 
 * `StrictPreservation`, the paper's (`strictPreservation_fails`);
@@ -24,9 +24,9 @@ same statement for any step of a reduction that keeps erased arguments.
 namespace LSL
 
 /-- The paper's preservation property (first clause of its ordering on context semantics),
-for reducts of locally safe terms: an output of the reduct is an output of the original. -/
+for reducts of rank-safe terms: an output of the reduct is an output of the original. -/
 def StrictPreservation : Prop :=
-  ∀ (t₀ : Term) (A : Ty), LocallySafe t₀ A →
+  ∀ (t₀ : Term) (A : Ty), RankSafe t₀ A →
     ∀ t t' : Term, Steps (share t₀) t → Step t t' →
       ∀ (D : Stacks) (T : List Side) (out : Output),
         Sem t' .root D T out → Sem t .root D T out
@@ -44,10 +44,10 @@ def Simulated (t' t : Term) : Prop :=
       (¬ Defined t' .root D' T → Defined t .root D T →
         ∀ T₂ : List Side, ¬ Defined t' .root D' (T ++ T₂))
 
-/-- Along the reduction of a locally safe closed term, every step is a simulation in the
+/-- Along the reduction of a rank-safe closed term, every step is a simulation in the
 sense of `Simulated`. This is false: `betaSimulation_fails`. -/
 def BetaSimulation : Prop :=
-  ∀ (t₀ : Term) (A : Ty), LocallySafe t₀ A →
+  ∀ (t₀ : Term) (A : Ty), RankSafe t₀ A →
     ∀ t t' : Term, Steps (share t₀) t → Step t t' → Simulated t' t
 
 /-! ## A simulation preserves readback -/
@@ -88,10 +88,10 @@ theorem Simulated.readsBack {t t' : Term} (h : Simulated t' t) {u : Tm}
   obtain ⟨ρ, hempty, hρ⟩ := h
   exact Reads.of_simulation hρ hu Stacks.empty hempty
 
-/-- Along the reduction of a locally safe closed term, what a reduct reads back as, the term
+/-- Along the reduction of a rank-safe closed term, what a reduct reads back as, the term
 before the step reads back as. This is false: `readbackPreservation_fails`. -/
 def ReadbackPreservation : Prop :=
-  ∀ (t₀ : Term) (A : Ty), LocallySafe t₀ A →
+  ∀ (t₀ : Term) (A : Ty), RankSafe t₀ A →
     ∀ t t' : Term, Steps (share t₀) t → Step t t' → ∀ u : Tm, ReadsBack t' u → ReadsBack t u
 
 /-! ## The strict property fails -/
@@ -193,15 +193,15 @@ theorem LOSteps.steps {t t' : Term} (h : LOSteps t t') : Steps t t' := by
   | refl => exact Steps.refl
   | tail _ hb ih => exact Steps.tail ih (beta?_sound _ _ hb)
 
-/-- **Conjecture.** Along the leftmost-outermost reduction of a locally safe closed term,
+/-- **Conjecture.** Along the leftmost-outermost reduction of a rank-safe closed term,
 what a reduct reads back as, the term before the step reads back as. -/
 def LOPreservation : Prop :=
-  ∀ (t₀ : Term) (A : Ty), LocallySafe t₀ A →
+  ∀ (t₀ : Term) (A : Ty), RankSafe t₀ A →
     ∀ t t' : Term, LOSteps (share t₀) t → beta? t = some t' →
       ∀ u : Tm, ReadsBack t' u → ReadsBack t u
 
 theorem ReadsBack.of_loSteps (conj : LOPreservation) {t₀ : Term} {A : Ty}
-    (safe : LocallySafe t₀ A) {t : Term} (hs : LOSteps (share t₀) t) {u : Tm}
+    (safe : RankSafe t₀ A) {t : Term} (hs : LOSteps (share t₀) t) {u : Tm}
     (hu : ReadsBack t u) : ReadsBack (share t₀) u := by
   induction hs with
   | refl => exact hu
@@ -214,7 +214,7 @@ open Examples
 def tT : Ty := nat .o
 def tY : Ty := .arr tT (.arr .o .o)
 
-/-- `(λt.λy. t (λz. y t z)) 2`: locally safe, yet after one step the copy of `2` in
+/-- `(λt.λy. t (λz. y t z)) 2`: rank-safe, yet after one step the copy of `2` in
 function position duplicates an argument that contains the other copy. -/
 def term : Term :=
   .app (.lam tT (.lam tY (.app (v 1) (.lam .o (.app (.app (v 1) (v 2)) (v 0))))))
@@ -261,7 +261,7 @@ def after₂ (t : Term) : Option Output :=
 def after₃ (t : Term) : Option Output :=
   run 100 t ⟨.down [], stacksOf (after₂ t), [.p, .q, .p]⟩
 
-/-- `(λt. (λy.λx. t (λz. y t x) x) (λu. t (u (λw. w)))) 2`: locally safe, with normal form
+/-- `(λt. (λy.λx. t (λz. y t x) x) (λu. t (u (λw. w)))) 2`: rank-safe, with normal form
 `λx. x`. -/
 def erasing : Term :=
   .app (.lam tT (.app
@@ -284,7 +284,7 @@ open Counterexample in
 the term after it leaves `[p, q]`. -/
 theorem strictPreservation_fails : ¬ StrictPreservation := by
   intro h
-  have safe : LocallySafe term (.arr tY (.arr .o .o)) := infer_sound _ _ _ _ (by decide)
+  have safe : RankSafe term (.arr tY (.arr .o .o)) := infer_sound _ _ _ _ (by decide)
   have s₁₂ : Step t₁ t₂ := beta?_sound _ _ (by decide)
   have s₂₃ : Step t₂ t₃ := beta?_sound _ _ (by decide)
   have a₂ : stack1 (run 100 t₂ input) = some [.q, .p] := by decide
@@ -314,7 +314,7 @@ open Counterexample in
 answer the third with `[p, q, q]` and `[q, p]`. -/
 theorem betaSimulation_fails : ¬ BetaSimulation := by
   intro h
-  have safe : LocallySafe term (.arr tY (.arr .o .o)) := infer_sound _ _ _ _ (by decide)
+  have safe : RankSafe term (.arr tY (.arr .o .o)) := infer_sound _ _ _ _ (by decide)
   have s₁₂ : Step t₁ t₂ := beta?_sound _ _ (by decide)
   have s₂₃ : Step t₂ t₃ := beta?_sound _ _ (by decide)
   obtain ⟨ρ, hρ₀, hρ⟩ := h term _ safe t₂ t₃ (Steps.tail Steps.refl s₁₂) s₂₃
@@ -350,7 +350,7 @@ open Counterexample in
 stuck, because the occurrence that the stacks select was in the erased copy. -/
 theorem readbackPreservation_fails : ¬ ReadbackPreservation := by
   intro h
-  have safe : LocallySafe erasing (.arr .o .o) := infer_sound _ _ _ _ (by decide)
+  have safe : RankSafe erasing (.arr .o .o) := infer_sound _ _ _ _ (by decide)
   have s₀₁ : Step u₀ u₁ := reducts_sound _ _ (by decide)
   have s₁₂ : Step u₁ u₂ := reducts_sound _ _ (by decide)
   have s₂₃ : Step u₂ u₃ := reducts_sound _ _ (by decide)

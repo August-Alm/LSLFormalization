@@ -2,14 +2,14 @@ import Formalization.Safety
 import Formalization.Readback
 
 /-!
-# A locally safe normal form reads back as itself
+# A rank-safe normal form reads back as itself
 
-`normal_readsBack`: a closed, locally safe normal form `t` with coherent sharing paths reads
+`normal_readsBack`: a closed, rank-safe normal form `t` with coherent sharing paths reads
 back as `erase t`.
 
 A query walks down to a block `λx₁…xₙ. y a₁…aₘ` of the normal form, then up from the binder of
 `y` to the root. `Top` describes the walk up from an address and the walk back down to it.
-Local safety is used at one place: the address of an argument differs from the address of the
+Rank safety is used at one place: the address of an argument differs from the address of the
 block that binds any variable visible in it, so `resolve` finds the right binder.
 -/
 
@@ -18,7 +18,7 @@ namespace LSL
 /-- A token that leaves a lambda through an occurrence of its variable comes back to that
 occurrence, with the same exponential stacks. -/
 def Coherent (t : Term) : Prop :=
-  ∀ (b : Addr) (A : Ty) (body : Term), t.sub b = some (.lam A body) →
+  ∀ (b : Addr) (A : Ann) (body : Term), t.sub b = some (.lam A body) →
     ∀ (o : Addr) (π : Path), (o, π) ∈ occs body 0 (.body :: b) →
       ∀ D : Stacks, select (pushPath D π) (occs body 0 (.body :: b)) = some (o, D)
 
@@ -74,17 +74,17 @@ theorem step_app {t : Term} {a : Addr} {f u : Term} (h : t.sub a = some (.app f 
     step t ⟨.down a, D, T⟩ = .next ⟨.down (.fn :: a), D, .q :: T⟩ := by
   simp [step, h]
 
-theorem step_lam_q {t : Term} {a : Addr} {A : Ty} {b : Term} (h : t.sub a = some (.lam A b))
+theorem step_lam_q {t : Term} {a : Addr} {A : Ann} {b : Term} (h : t.sub a = some (.lam A b))
     (D : Stacks) (T : List Side) :
     step t ⟨.down a, D, .q :: T⟩ = .next ⟨.down (.body :: a), D, T⟩ := by
   simp [step, h]
 
-theorem step_lam_p {t : Term} {a : Addr} {A : Ty} {b : Term} (h : t.sub a = some (.lam A b))
+theorem step_lam_p {t : Term} {a : Addr} {A : Ann} {b : Term} (h : t.sub a = some (.lam A b))
     {D S : Stacks} {o : Addr} (hsel : select D (occs b 0 (.body :: a)) = some (o, S))
     (T : List Side) : step t ⟨.down a, D, .p :: T⟩ = .next ⟨.up o, S, T⟩ := by
   simp [step, h, hsel]
 
-theorem step_lam_nil {t : Term} {a : Addr} {A : Ty} {b : Term} (h : t.sub a = some (.lam A b))
+theorem step_lam_nil {t : Term} {a : Addr} {A : Ann} {b : Term} (h : t.sub a = some (.lam A b))
     (D : Stacks) : step t ⟨.down a, D, []⟩ = .stuck := by
   simp [step, h]
 
@@ -229,11 +229,11 @@ theorem occ_mem {t : Term} {o : Addr} {x : Nat} {π : Path} {b : Addr}
 def Term.apps (head : Term) (args : List Term) : Term := args.foldl .app head
 
 inductive Nf : Term → Prop
-  | lam {A : Ty} {s : Term} : Nf s → Nf (.lam A s)
+  | lam {A : Ann} {s : Term} : Nf s → Nf (.lam A s)
   | neu {x : Nat} {π : Path} {args : List Term} :
       (∀ u, u ∈ args → Nf u) → Nf (Term.apps (.var x π) args)
   /-- A redex whose argument `g` is not used: `g` is kept, and need not be normal. -/
-  | gc {A : Ty} {s g : Term} : occurrences 0 s = 0 → Nf s → Nf (.app (.lam A s) g)
+  | gc {A : Ann} {s g : Term} : occurrences 0 s = 0 → Nf s → Nf (.app (.lam A s) g)
 
 theorem nf_of_normal : ∀ s : Term, (∀ s', ¬ Step s s') → Nf s
   | .var x π, _ => Nf.neu (x := x) (π := π) (args := []) (fun u hu => by simp at hu)
@@ -413,7 +413,7 @@ def Top (t : Term) (c : Addr) (W : List Side) : Prop :=
 theorem top_root (t : Term) : Top t [] [] :=
   fun D _ => ⟨D, ⟨1, rfl⟩, fun _ => .refl⟩
 
-theorem top_body {t : Term} {c : Addr} {W : List Side} {A : Ty} {s : Term} (h : Top t c W)
+theorem top_body {t : Term} {c : Addr} {W : List Side} {A : Ann} {s : Term} (h : Top t c W)
     (hsub : t.sub c = some (.lam A s)) : Top t (.body :: c) (W ++ [.q]) := by
   intro D T
   obtain ⟨E, ⟨n, hn⟩, hdown⟩ := h D (.q :: T)
@@ -424,7 +424,7 @@ theorem top_body {t : Term} {c : Addr} {W : List Side} {A : Ty} {s : Term} (h : 
     exact (hdown (.q :: T')).trans (Reach.one (step_lam_q hsub D T'))
 
 /-- A redex whose argument is not used is transparent for the token. -/
-theorem top_gc {t : Term} {c : Addr} {W : List Side} {A : Ty} {s g : Term} (h : Top t c W)
+theorem top_gc {t : Term} {c : Addr} {W : List Side} {A : Ann} {s g : Term} (h : Top t c W)
     (hsub : t.sub c = some (.app (.lam A s) g)) : Top t (.body :: .fn :: c) W := by
   intro D T
   obtain ⟨E, ⟨n, hn⟩, hdown⟩ := h D T
@@ -457,42 +457,39 @@ theorem top_arg {t : Term} (hcoh : Coherent t) {c : Addr} {x : Nat} {π : Path} 
 /-- The type of the block or variable with the given address, in a term of type `A`. -/
 def tyAt : Ty → List Side → Option Ty
   | A, [] => some A
-  | .arr A _, .p :: W => tyAt A W
-  | .arr _ B, .q :: W => tyAt B W
-  | .o, _ :: _ => none
+  | .arrow A _ _, .p :: W => tyAt A W
+  | .arrow _ B _, .q :: W => tyAt B W
+  | .base _, _ :: _ => none
 
 theorem tyAt_append : ∀ (W : List Side) (A : Ty) (W' : List Side),
     tyAt A (W ++ W') = (tyAt A W).bind (tyAt · W')
   | [], A, W' => by simp [tyAt]
-  | s :: W, .o, W' => by simp [tyAt]
-  | .p :: W, .arr A B, W' => by simp [tyAt, tyAt_append W A W']
-  | .q :: W, .arr A B, W' => by simp [tyAt, tyAt_append W B W']
+  | s :: W, .base _, W' => by simp [tyAt]
+  | .p :: W, .arrow A B _, W' => by simp [tyAt, tyAt_append W A W']
+  | .q :: W, .arrow A B _, W' => by simp [tyAt, tyAt_append W B W']
 
-theorem tyAt_order : ∀ (l : Nat) (σ τ : Ty),
-    tyAt σ (List.replicate l .q ++ [.p]) = some τ → τ.order < σ.order
-  | 0, .o, τ, h => by simp [tyAt] at h
-  | 0, .arr A B, τ, h => by
+theorem tyAt_rank : ∀ (l : Nat) (σ τ : Ty),
+    tyAt σ (List.replicate l .q ++ [.p]) = some τ → τ.rank < σ.rank
+  | 0, .base _, τ, h => by simp [tyAt] at h
+  | 0, .arrow A B extra, τ, h => by
     simp only [List.replicate_zero, List.nil_append, tyAt, Option.some.injEq] at h
     subst h
-    simp only [Ty.order]
-    omega
-  | l + 1, .o, τ, h => by simp [List.replicate_succ, tyAt] at h
-  | l + 1, .arr A B, τ, h => by
+    exact Ty.domain_lt A B extra
+  | l + 1, .base _, τ, h => by simp [List.replicate_succ, tyAt] at h
+  | l + 1, .arrow A B extra, τ, h => by
     simp only [List.replicate_succ, List.cons_append, tyAt] at h
-    have := tyAt_order l B τ h
-    simp only [Ty.order]
-    omega
+    exact Nat.lt_of_lt_of_le (tyAt_rank l B τ h) (Ty.codomain_le A B extra)
 
 theorem ls_apps : ∀ (args : List Term) (h : Term) (m : Bool) (Γ : List Bind) (B : Ty),
     LS m Γ (Term.apps h args) B →
       ∃ C, LS m Γ h C ∧ ∀ (i : Nat) (u : Term), args[i]? = some u →
-        ∃ τ, tyAt C (List.replicate i .q ++ [.p]) = some τ ∧ LS true (hide τ.order Γ) u τ
+        ∃ τ, tyAt C (List.replicate i .q ++ [.p]) = some τ ∧ LS true (hide τ.rank Γ) u τ
   | [], _, _, _, B, hls => ⟨B, hls, fun i u hi => by simp at hi⟩
   | u :: rest, h, m, Γ, B, hls => by
     obtain ⟨C, hC, hrest⟩ := ls_apps rest (.app h u) m Γ B hls
     cases hC with
-    | @app _ _ A _ _ _ hh hu =>
-      refine ⟨.arr A C, hh, fun i v hi => ?_⟩
+    | @app _ _ A _ _ _ extra hh hu =>
+      refine ⟨.arrow A C extra, hh, fun i v hi => ?_⟩
       cases i with
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
@@ -593,7 +590,7 @@ theorem reads_nf {t : Term} {A₀ : Ty} (hcoh : Coherent t) {s : Term} (hnf : Nf
             ⟨.down (.body :: .fn :: c), Din, T⟩ := fun T =>
           (hreach T).trans
             ((Reach.one (step_app hsub Din T)).trans (Reach.one (step_lam_q hfn Din T)))
-        have hvars' : VarsOK t A₀ (⟨U, k⟩ :: anc) (⟨A, zoneOf m⟩ :: Γ) (.body :: .fn :: c)
+        have hvars' : VarsOK t A₀ (⟨U, k⟩ :: anc) (⟨A.dom, zoneOf m⟩ :: Γ) (.body :: .fn :: c)
             (skipR ρ) s' := by
           intro x bnd hx hz hx0
           cases x with
@@ -643,7 +640,7 @@ theorem reads_nf {t : Term} {A₀ : Ty} (hcoh : Coherent t) {s : Term} (hnf : Nf
       have hty' : tyAt A₀ (U ++ List.replicate (k + 1) .q) = some B := by
         rw [List.replicate_succ', ← List.append_assoc, tyAt_append, hty]
         simp [tyAt]
-      have hvars' : VarsOK t A₀ (⟨U, k + 1⟩ :: anc) (⟨A, zoneOf m⟩ :: Γ) (.body :: c)
+      have hvars' : VarsOK t A₀ (⟨U, k + 1⟩ :: anc) (⟨A.dom, zoneOf m⟩ :: Γ) (.body :: c)
           (liftR ρ) s' := by
         intro x bnd hx hz hx0
         cases x with
@@ -722,7 +719,7 @@ theorem reads_nf {t : Term} {A₀ : Ty} (hcoh : Coherent t) {s : Term} (hnf : Nf
             simp [childAddr]
           rw [e, tyAt_append, htyb]
           exact hτi
-        refine ih u (by simp) true (hide τi.order Γ) τi
+        refine ih u (by simp) true (hide τi.rank Γ) τi
           (.arg :: (List.replicate post.length .fn ++ c)) (⟨U, k⟩ :: anc)
           (childAddr V l pre.length) 0 E Din ρ hlsu harg ?_ ?_
           (fun k' hk => absurd hk (Nat.not_lt_zero _)) (by simp [childAddr, dropQ]) ?_
@@ -747,7 +744,7 @@ theorem reads_nf {t : Term} {A₀ : Ty} (hcoh : Coherent t) {s : Term} (hnf : Nf
           | some bnd0 =>
             simp only [hx0, Option.map_some, Option.some.injEq] at hx'
             subst hx'
-            obtain ⟨hkeep, hord⟩ := hideBind_visible hz'
+            obtain ⟨hkeep, hrank⟩ := hideBind_visible hz'
             rw [hkeep] at hz' ⊢
             have hocc0 : occurrences x' (Term.apps (.var x π) (pre ++ u :: post)) ≠ 0 := by
               have h := (occ_apps x' (pre ++ u :: post) (.var x π)).2 u (by simp)
@@ -770,22 +767,22 @@ theorem reads_nf {t : Term} {A₀ : Ty} (hcoh : Coherent t) {s : Term} (hnf : Nf
                 | none => simp [hσ] at hty'
                 | some σ =>
                   rw [hσ] at hty'
-                  have h1 := tyAt_order l' σ bnd0.ty hty'
+                  have h1 := tyAt_rank l' σ bnd0.ty hty'
                   rw [← heq, hτ] at hσ
                   cases hσ
-                  have h2 := hord hzone
+                  have h2 := hrank hzone
                   omega
 
-/-- A closed, locally safe normal form with coherent paths reads back as itself, without the
+/-- A closed, rank-safe normal form with coherent paths reads back as itself, without the
 arguments it keeps. -/
-theorem nf_readsBack {t : Term} {A : Ty} (hsafe : LocallySafe t A) (hnf : Nf t)
+theorem nf_readsBack {t : Term} {A : Ty} (hsafe : RankSafe t A) (hnf : Nf t)
     (hcoh : Coherent t) : ReadsBack t (eraseK id t) :=
   reads_nf (A₀ := A) hcoh hnf false [] A [] [] [] 0 Stacks.empty Stacks.empty id hsafe rfl
     (top_root t) (fun _ => .refl) (fun _ hk => absurd hk (Nat.not_lt_zero _)) rfl
     (by simp [tyAt]) (fun _ => rfl) (fun x bnd hx => by simp at hx)
 
-/-- A closed, locally safe normal form with coherent paths reads back as itself. -/
-theorem normal_readsBack {t : Term} {A : Ty} (hsafe : LocallySafe t A)
+/-- A closed, rank-safe normal form with coherent paths reads back as itself. -/
+theorem normal_readsBack {t : Term} {A : Ty} (hsafe : RankSafe t A)
     (hnormal : ∀ t', ¬ Step t t') (hcoh : Coherent t) : ReadsBack t (erase t) := by
   have h := nf_readsBack hsafe (nf_of_normal t hnormal) hcoh
   rwa [eraseK_of_normal t id (fun _ => rfl) hnormal] at h

@@ -1,5 +1,5 @@
 /-!
-# LSL: the simply typed, locally safe lambda calculus
+# LSL: the rank-safe simply typed lambda calculus
 
 Terms are de Bruijn terms with a type on every binder. Each variable occurrence also carries
 its *sharing path*: the fans that lie between the occurrence and its binder. A plain lambda
@@ -9,17 +9,41 @@ term has empty paths everywhere; `share` (in `Sharing.lean`) fills them in.
 namespace LSL
 
 inductive Ty where
-  | o : Ty
-  | arr : Ty → Ty → Ty
+  | base (rank : Nat)
+  | arrow (dom cod : Ty) (extra : Nat)
   deriving DecidableEq, Repr
 
 namespace Ty
 
-def order : Ty → Nat
-  | o => 0
-  | arr a b => max (order a + 1) (order b)
+/-- The increment above the least admissible arrow rank is independent at each node. -/
+def rank : Ty → Nat
+  | base n => n
+  | arrow a b extra => max (rank a + 1) (rank b) + extra
+
+abbrev o := base 0
+abbrev arr (a b : Ty) := arrow a b 0
+
+theorem domain_lt (a b : Ty) (extra : Nat) : a.rank < (arrow a b extra).rank := by
+  simp only [rank]; omega
+
+theorem codomain_le (a b : Ty) (extra : Nat) : b.rank ≤ (arrow a b extra).rank := by
+  simp only [rank]; omega
+
+theorem realize (a b : Ty) (n : Nat) (ha : a.rank < n) (hb : b.rank ≤ n) :
+    ∃ extra, (arrow a b extra).rank = n := by
+  exact ⟨n - max (a.rank + 1) b.rank, by simp only [rank]; omega⟩
 
 end Ty
+
+/-- The extra rank belongs to the lambda's arrow, not to its parameter. -/
+structure Ann where
+  dom : Ty
+  extra : Nat := 0
+  deriving DecidableEq, Repr
+
+instance : Coe Ty Ann := ⟨fun dom => { dom }⟩
+abbrev Ann.o : Ann := Ty.o
+abbrev Ann.arr (a b : Ty) : Ann := Ty.arr a b
 
 /-- One of the two auxiliary ports of a fan. -/
 inductive Side where
@@ -34,7 +58,7 @@ abbrev Path := List (Label × Side)
 
 inductive Term where
   | var (i : Nat) (path : Path)
-  | lam (A : Ty) (body : Term)
+  | lam (A : Ann) (body : Term)
   | app (fn arg : Term)
   deriving DecidableEq, Repr
 
@@ -43,15 +67,15 @@ inductive Term where
 inductive HasType : List Ty → Term → Ty → Prop
   | var {Γ : List Ty} {i : Nat} {π : Path} {A : Ty} :
       Γ[i]? = some A → HasType Γ (.var i π) A
-  | lam {Γ : List Ty} {A B : Ty} {t : Term} :
-      HasType (A :: Γ) t B → HasType Γ (.lam A t) (.arr A B)
-  | app {Γ : List Ty} {A B : Ty} {t u : Term} :
-      HasType Γ t (.arr A B) → HasType Γ u A → HasType Γ (.app t u) B
+    | lam {Γ : List Ty} {A : Ann} {B : Ty} {t : Term} :
+      HasType (A.dom :: Γ) t B → HasType Γ (.lam A t) (.arrow A.dom B A.extra)
+    | app {Γ : List Ty} {A B : Ty} {extra : Nat} {t u : Term} :
+      HasType Γ t (.arrow A B extra) → HasType Γ u A → HasType Γ (.app t u) B
 
-/-! ## Local safety
+/-! ## Rank safety
 
 A variable is *local* if its binder lies inside an argument, and *global* otherwise. An
-argument of order `n` may only mention local variables of order at least `n`; the others are
+argument of rank `n` may only mention local variables of rank at least `n`; the others are
 hidden while the argument is checked.
 -/
 
@@ -66,36 +90,37 @@ structure Bind where
   zone : Zone
   deriving DecidableEq, Repr
 
-/-- Hides the local variables whose order is below `n`. -/
+/-- Hides the local variables whose rank is below `n`. -/
 def hide (n : Nat) (Γ : List Bind) : List Bind :=
-  Γ.map fun b => if b.zone = .loc ∧ b.ty.order < n then { b with zone := .hid } else b
+  Γ.map fun b => if b.zone = .loc ∧ b.ty.rank < n then { b with zone := .hid } else b
 
 /-- The zone of a variable bound at a place that is (`true`) or is not (`false`) inside an argument. -/
 def zoneOf (inArg : Bool) : Zone := if inArg then .loc else .glob
 
-/-- `LS inArg Γ t A`: `t` has type `A` and is locally safe; `inArg` says whether `t` lies
+/-- `LS inArg Γ t A`: `t` has ranked type `A` and is rank-safe; `inArg` says whether `t` lies
 inside an argument. -/
 inductive LS : Bool → List Bind → Term → Ty → Prop
   | var {inArg : Bool} {Γ : List Bind} {i : Nat} {π : Path} {b : Bind} :
       Γ[i]? = some b → b.zone ≠ .hid → LS inArg Γ (.var i π) b.ty
-  | lam {inArg : Bool} {Γ : List Bind} {A B : Ty} {t : Term} :
-      LS inArg (⟨A, zoneOf inArg⟩ :: Γ) t B → LS inArg Γ (.lam A t) (.arr A B)
-  | app {inArg : Bool} {Γ : List Bind} {A B : Ty} {t u : Term} :
-      LS inArg Γ t (.arr A B) → LS true (hide A.order Γ) u A → LS inArg Γ (.app t u) B
+    | lam {inArg : Bool} {Γ : List Bind} {A : Ann} {B : Ty} {t : Term} :
+      LS inArg (⟨A.dom, zoneOf inArg⟩ :: Γ) t B → LS inArg Γ (.lam A t) (.arrow A.dom B A.extra)
+    | app {inArg : Bool} {Γ : List Bind} {A B : Ty} {t u : Term} {extra : Nat} :
+      LS inArg Γ t (.arrow A B extra) → LS true (hide A.rank Γ) u A → LS inArg Γ (.app t u) B
 
-/-- A closed term is locally safe at type `A`. -/
-def LocallySafe (t : Term) (A : Ty) : Prop := LS false [] t A
+/-- A closed term with a supplied ranking certificate. -/
+def RankSafe (t : Term) (A : Ty) : Prop := LS false [] t A
 
-/-- An executable checker for `LS`. -/
+/-- Check a supplied ranking and infer the resulting ranked type. -/
 def infer : Bool → List Bind → Term → Option Ty
   | _, Γ, .var i _ =>
     match Γ[i]? with
     | some b => if b.zone = .hid then none else some b.ty
     | none => none
-  | inArg, Γ, .lam A t => (infer inArg (⟨A, zoneOf inArg⟩ :: Γ) t).map (Ty.arr A)
+  | inArg, Γ, .lam A t =>
+    (infer inArg (⟨A.dom, zoneOf inArg⟩ :: Γ) t).map (fun B => .arrow A.dom B A.extra)
   | inArg, Γ, .app t u =>
     match infer inArg Γ t with
-    | some (.arr A B) => if infer true (hide A.order Γ) u = some A then some B else none
+    | some (.arrow A B _) => if infer true (hide A.rank Γ) u = some A then some B else none
     | _ => none
 
 theorem infer_sound : ∀ (t : Term) (inArg : Bool) (Γ : List Bind) (A : Ty),
@@ -111,7 +136,7 @@ theorem infer_sound : ∀ (t : Term) (inArg : Bool) (Γ : List Bind) (A : Ty),
     · cases h
   | .lam B t, inArg, Γ, A, h => by
     simp only [infer] at h
-    cases hC : infer inArg (⟨B, zoneOf inArg⟩ :: Γ) t with
+    cases hC : infer inArg (⟨B.dom, zoneOf inArg⟩ :: Γ) t with
     | none => simp [hC] at h
     | some C =>
       simp [hC] at h
@@ -120,13 +145,20 @@ theorem infer_sound : ∀ (t : Term) (inArg : Bool) (Γ : List Bind) (A : Ty),
   | .app t u, inArg, Γ, A, h => by
     simp only [infer] at h
     split at h
-    · rename_i A' B' ht
+    · rename_i A' B' extra ht
       split at h
       · rename_i hu
         cases h
         exact LS.app (infer_sound t _ _ _ ht) (infer_sound u _ _ _ hu)
       · cases h
     · cases h
+
+theorem infer_complete {t : Term} {inArg : Bool} {Γ : List Bind} {A : Ty}
+    (h : LS inArg Γ t A) : infer inArg Γ t = some A := by
+  induction h with
+  | var lookup visible => simp [infer, lookup, visible]
+  | lam _ ih => simp [infer, ih]
+  | app _ _ ihf ihu => simp [infer, ihf, ihu]
 
 /-! ## Beta reduction
 
@@ -156,8 +188,8 @@ def subst : Nat → Term → Term → Term
   | j, s, .app t u => .app (subst j s t) (subst j s u)
 
 inductive Step : Term → Term → Prop
-  | beta {A : Ty} {t u : Term} : Step (.app (.lam A t) u) (subst 0 u t)
-  | lam {A : Ty} {t t' : Term} : Step t t' → Step (.lam A t) (.lam A t')
+  | beta {A : Ann} {t u : Term} : Step (.app (.lam A t) u) (subst 0 u t)
+  | lam {A : Ann} {t t' : Term} : Step t t' → Step (.lam A t) (.lam A t')
   | appL {t t' u : Term} : Step t t' → Step (.app t u) (.app t' u)
   | appR {t u u' : Term} : Step u u' → Step (.app t u) (.app t u')
 

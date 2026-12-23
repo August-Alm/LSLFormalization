@@ -57,7 +57,7 @@ theorem withArg_cons (r : Addr) (k : Nat) (e : Addr) (x : Exit) (L : List Exit) 
 
 section
 
-variable {t : Term} {r : Addr} {A : Ty} {M N : Term} {t' : Term}
+variable {t : Term} {r : Addr} {A : Ann} {M N : Term} {t' : Term}
 
 theorem Redex.sub_fn (h : Redex t r A M N t') : t.sub (.fn :: r) = some (.lam A M) := by
   rw [sub_cons, h.sub]

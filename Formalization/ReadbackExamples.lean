@@ -1,13 +1,14 @@
 import Formalization.Preservation
 import Formalization.Keep
 import Formalization.PointerReadback
+import Formalization.Ranking
 
 /-!
 # Readback: examples
 
-For the locally safe examples, every term along the reduction of the shared term reads back
+For the rank-safe examples, every term along the reduction of the shared term reads back
 as the normal form. That is what `LOPreservation` says; here it is only checked.
-The last two examples are not locally safe, and readback fails or gives a wrong term.
+The last two examples are not rank-safe, and readback fails or gives a wrong term.
 -/
 
 namespace LSL.ReadbackExamples
@@ -47,7 +48,36 @@ example : agrees term = true := by decide
 example : ReadsBack (share twoTwo) (erase (numeral .o 4)) :=
   readback_sound 200 _ 20 _ _ _ _ (by decide)
 
-/-! ## Outside the locally safe terms -/
+/-! ## A ranking beyond canonical type order -/
+
+/-- `λh. h (λx. λk. k (λy. x))`, with `x` of rank one and `y` of rank zero. -/
+def rankedCapture : Term :=
+  let high := Ty.base 1
+  let handler := Ty.arr (.arr .o high) .o
+  .lam (.arr (.arr high (.arr handler .o)) .o)
+    (.app (v 0) (.lam high (.lam handler (.app (v 0) (.lam .o (v 2))))))
+
+example : ∀ A, ¬ RankSafe rankedCapture.unrank A := by
+  intro A h
+  have rejected : infer false [] rankedCapture.unrank = none := by decide
+  rw [infer_complete h] at rejected
+  cases rejected
+
+example : AdmitsRanking rankedCapture.unrank := by
+  let result := infer false [] rankedCapture
+  exact ⟨rankedCapture, result.get (by decide), rfl, infer_sound _ _ _ _ rfl⟩
+
+#guard agrees rankedCapture
+
+/-- The increment belongs to the arrow, and application compares the entire domain. -/
+def raisedId : Term := .lam ⟨.o, 2⟩ (v 0)
+
+#guard infer false [] raisedId == some (.arrow .o .o 2)
+#guard infer false [] (.app (.lam (Ty.arrow .o .o 2) (v 0)) raisedId) == some (.arrow .o .o 2)
+#guard infer false [] (.app (.lam o1 (v 0)) raisedId) == none
+#guard agrees (.app (.lam (Ty.arrow .o .o 2) (v 0)) raisedId)
+
+/-! ## Outside the rank-safe terms -/
 
 #guard !agrees selfApplication
 
@@ -61,11 +91,11 @@ def forbidden : Term :=
 #guard (trace 200 forbidden).head? == some (.lam .o (v 0))
 #guard rb (share forbidden) == none
 
-/-- `λf. f (λx. f (λy. x))` is a normal form that is not locally safe. Both inner lambdas
+/-- `λf. f (λx. f (λy. x))` is a normal form that is not rank-safe. Both inner lambdas
 have the same address, so readback takes `x` for `y`. -/
 def kx : Term := .lam (.arr o1 .o) (.app (v 0) (.lam .o (.app (v 1) (.lam .o (v 1)))))
 
-/-- `λf. f (λx. f (λy. y))` is locally safe. -/
+/-- `λf. f (λx. f (λy. y))` is rank-safe. -/
 def ky : Term := .lam (.arr o1 .o) (.app (v 0) (.lam .o (.app (v 1) (.lam .o (v 0)))))
 
 #guard infer false [] kx == none
@@ -121,7 +151,7 @@ def parts (t : Term) : Nat → PState → Bool
 
 /-! ## Pointer readback
 
-It gives the normal form also for the terms that are not locally safe. -/
+It gives the normal form also for the terms that are not rank-safe. -/
 
 def prb (t : Term) : Option Tm := preadback 4000 t 40 [] []
 

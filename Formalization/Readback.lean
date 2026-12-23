@@ -11,7 +11,7 @@ output) and the head variable; the output's multiplicative stack `V ++ qˡ ++ [p
 says that the head is bound by lambda `l` of the point with address `V`, and has `m` arguments.
 
 Readback uses the exponential stacks only as inputs to later queries. When several enclosing
-points share the address `V`, it takes the innermost. That is right for locally safe normal
+points share the address `V`, it takes the innermost. That is right for rank-safe normal
 forms, but not in general: see `ReadbackExamples.lean`.
 -/
 

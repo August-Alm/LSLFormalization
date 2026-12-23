@@ -76,7 +76,7 @@ theorem fa2_split {α β : Type} {R : α → β → Prop} : ∀ {l₁ l₃ : Lis
 
 section
 
-variable {t : Term} {r : Addr} {A : Ty} {M N : Term} {t' : Term}
+variable {t : Term} {r : Addr} {A : Ann} {M N : Term} {t' : Term}
 
 theorem itemSim_qs_eq : ∀ {n : Nat} {Q : List Item},
     List.Forall₂ (ItemSim t t' r M N) (List.replicate n .q) Q → Q = List.replicate n .q

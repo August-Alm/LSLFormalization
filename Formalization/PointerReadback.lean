@@ -8,8 +8,8 @@ order of returns; `pstep_forget` relates the two. `PReads` is readback with it, 
 for the token machine; `preadback` runs it.
 
 `PointerSound` states (B): pointer readback of a typed term gives its normal form. It is not
-proved in this form. It holds on all tests, also for terms that are not locally safe. What is
-proved is (B) for `QReads` (in `QReads.lean`) on locally safe terms: `normal_qreads` and
+proved in this form. It holds on all tests, also for terms that are not rank-safe. What is
+proved is (B) for `QReads` (in `QReads.lean`) on rank-safe terms: `normal_qreads` and
 `qreads_steps`.
 -/
 

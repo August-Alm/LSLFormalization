@@ -3,12 +3,12 @@ import Formalization.QNormal
 /-!
 # Soundness
 
-A locally safe term with its initial sharing reads back as its normal form (`soundness`).
+A rank-safe term with its initial sharing reads back as its normal form (`soundness`).
 
 * The normal form reads back as itself with the pointer machine (`normal_qreads`).
 * What a reduct reads back as with the pointer machine, the term reads back as
   (`qreads_steps`).
-* On a locally safe term with distinct labels, every return of the pointer machine is to the
+* On a rank-safe term with distinct labels, every return of the pointer machine is to the
   newest exit to its lambda (`readbackLifo`), so the token machine makes the same steps
   (`follows`); hence readback with the pointer machine is readback with the token machine
   (`reads_of_qreads`).
@@ -123,9 +123,9 @@ theorem abs_start (t : Term) (U : List Item) (j : Nat) (H : List Addr) :
       ⟨.down [], stacksOf t Stacks.empty H, U.map Item.side ++ List.replicate j .q⟩ := by
   simp [PState.abs, Item.side]
 
-/-- On a locally safe term with distinct labels, readback with the pointer machine is
+/-- On a rank-safe term with distinct labels, readback with the pointer machine is
 readback with the token machine. -/
-theorem reads_of_qreads {t : Term} {A : Ty} (hsafe : LocallySafe t A) (hd : Distinct t)
+theorem reads_of_qreads {t : Term} {A : Ty} (hsafe : RankSafe t A) (hd : Distinct t)
     (ha : Apart t) {anc : List Frame} {U : List Item} {u : Tm} (hq : QReads t anc U u) :
     ∀ H : List Addr, Point t U H →
       Reads t anc (stacksOf t Stacks.empty H) (U.map Item.side) u := by
@@ -164,9 +164,9 @@ theorem reads_of_qreads {t : Term} {A : Ty} (hsafe : LocallySafe t A) (hd : Dist
       rw [childTape_sides] at h
       exact h
 
-/-- Soundness: a locally safe term with its initial sharing reads back as the normal form of
+/-- Soundness: a rank-safe term with its initial sharing reads back as the normal form of
 any of its reductions. -/
-theorem soundness {t₀ v : Term} {A : Ty} (hsafe : LocallySafe t₀ A) (hs : Steps (share t₀) v)
+theorem soundness {t₀ v : Term} {A : Ty} (hsafe : RankSafe t₀ A) (hs : Steps (share t₀) v)
     (hn : ∀ v', ¬ Step v v') : ReadsBack (share t₀) (erase v) :=
   reads_of_qreads (share_safe hsafe) (share_distinct t₀) (share_apart t₀)
     (qreads_steps hs (normal_qreads (reduct_safe hsafe hs) hn)) [] .root

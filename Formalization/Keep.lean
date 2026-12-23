@@ -10,7 +10,7 @@ to an eraser. `KStep` does the same: a redex `(λx. b) g` with `x` unused is nev
 It is transparent for the token, and an application of it moves inside:
 `((λx. b) g) u ⟶ (λx. b u) g`.
 
-Local safety and distinctness are preserved, and a normal form reads back as itself without
+rank safety and distinctness are preserved, and a normal form reads back as itself without
 its kept arguments (`eraseK`). `KeepPreservation`, that every such step preserves readback, is
 a conjecture.
 -/
@@ -18,10 +18,10 @@ a conjecture.
 namespace LSL
 
 inductive KStep : Term → Term → Prop
-  | beta {A : Ty} {t u : Term} : occurrences 0 t ≠ 0 → KStep (.app (.lam A t) u) (subst 0 u t)
-  | sigma {A : Ty} {t g u : Term} : occurrences 0 t = 0 →
+  | beta {A : Ann} {t u : Term} : occurrences 0 t ≠ 0 → KStep (.app (.lam A t) u) (subst 0 u t)
+  | sigma {A : Ann} {t g u : Term} : occurrences 0 t = 0 →
       KStep (.app (.app (.lam A t) g) u) (.app (.lam A (.app t (shift 1 0 u))) g)
-  | lam {A : Ty} {t t' : Term} : KStep t t' → KStep (.lam A t) (.lam A t')
+  | lam {A : Ann} {t t' : Term} : KStep t t' → KStep (.lam A t) (.lam A t')
   | appL {t t' u : Term} : KStep t t' → KStep (.app t u) (.app t' u)
   | appR {t u u' : Term} : KStep u u' → KStep (.app t u) (.app t u')
 
@@ -71,7 +71,7 @@ theorem kreducts_sound : ∀ (t t' : Term), t' ∈ kreducts t → KStep t t'
     · exact KStep.appL (kreducts_sound f f' hf')
     · exact KStep.appR (kreducts_sound u u' hu')
 
-/-! ## Local safety -/
+/-! ## rank safety -/
 
 theorem KStep.safe {t t' : Term} (st : KStep t t') :
     ∀ (m : Bool) (Γ : List Bind) (A : Ty),
@@ -117,7 +117,7 @@ theorem KStep.safe {t t' : Term} (st : KStep t t') :
     | app hf hu => exact LS.app hf (ih true _ _ (fun h => by cases h) hu)
 
 theorem KSteps.safe {t t' : Term} (st : KSteps t t') :
-    ∀ A : Ty, LocallySafe t A → LocallySafe t' A := by
+    ∀ A : Ty, RankSafe t A → RankSafe t' A := by
   induction st with
   | refl => exact fun _ h => h
   | tail _ s ih =>
@@ -211,35 +211,35 @@ theorem nf_of_knormal : ∀ s : Term, (∀ s', ¬ KStep s s') → Nf s
         subst hv
         exact hu
 
-/-- A normal form reached from a locally safe term reads back as itself, without the
+/-- A normal form reached from a rank-safe term reads back as itself, without the
 arguments it keeps. -/
-theorem kreduct_readsBack {t₀ t : Term} {A : Ty} (hsafe : LocallySafe t₀ A)
+theorem kreduct_readsBack {t₀ t : Term} {A : Ty} (hsafe : RankSafe t₀ A)
     (hs : KSteps (share t₀) t) (hnormal : ∀ t', ¬ KStep t t') : ReadsBack t (eraseK id t) :=
   nf_readsBack (hs.safe A (share_safe hsafe)) (nf_of_knormal t hnormal)
     (hs.distinct (share_distinct t₀)).coherent
 
 /-! ## The conjecture -/
 
-/-- **Conjecture.** Along a reduction of a locally safe closed term that keeps erased
+/-- **Conjecture.** Along a reduction of a rank-safe closed term that keeps erased
 arguments, what a reduct reads back as, the term before the step reads back as.
 
 A proof cannot pair each entry into an argument with a return to the same occurrence: even
-for locally safe terms the token sometimes returns to another one (`experiments returns`). -/
+for rank-safe terms the token sometimes returns to another one (`experiments returns`). -/
 def KeepPreservation : Prop :=
-  ∀ (t₀ : Term) (A : Ty), LocallySafe t₀ A →
+  ∀ (t₀ : Term) (A : Ty), RankSafe t₀ A →
     ∀ t t' : Term, KSteps (share t₀) t → KStep t t' → ∀ u : Tm, ReadsBack t' u → ReadsBack t u
 
 theorem ReadsBack.of_ksteps (conj : KeepPreservation) {t₀ : Term} {A : Ty}
-    (safe : LocallySafe t₀ A) {t : Term} (hs : KSteps (share t₀) t) {u : Tm}
+    (safe : RankSafe t₀ A) {t : Term} (hs : KSteps (share t₀) t) {u : Tm}
     (hu : ReadsBack t u) : ReadsBack (share t₀) u := by
   induction hs with
   | refl => exact hu
   | tail hs' st ih => exact ih (conj t₀ A safe _ _ hs' st u hu)
 
-/-- If the conjecture holds, a locally safe term with its initial sharing reads back as any
+/-- If the conjecture holds, a rank-safe term with its initial sharing reads back as any
 normal form it reaches, without the arguments that normal form keeps. -/
 theorem soundness_of_keepPreservation (conj : KeepPreservation) {t₀ t : Term} {A : Ty}
-    (hsafe : LocallySafe t₀ A) (hs : KSteps (share t₀) t) (hnormal : ∀ t', ¬ KStep t t') :
+    (hsafe : RankSafe t₀ A) (hs : KSteps (share t₀) t) (hnormal : ∀ t', ¬ KStep t t') :
     ReadsBack (share t₀) (eraseK id t) :=
   ReadsBack.of_ksteps conj hsafe hs (kreduct_readsBack hsafe hs hnormal)
 

@@ -6,7 +6,7 @@ import Formalization.NormalForm
 Two paths *clash* if, seen from the binder, they take different sides at the same position
 of some fan label. A term is `Distinct` if the occurrences of each bound variable clash
 pairwise. This implies `Coherent`, holds for `share t`, and is preserved by beta reduction;
-neither fact needs local safety.
+neither fact needs rank safety.
 -/
 
 namespace LSL
@@ -658,7 +658,7 @@ theorem pairwise_chains (base n : Nat) : ∀ (m k : Nat), k + m ≤ n →
     obtain ⟨k', h1, h2, rfl⟩ := mem_chains base n m (k + 1) b hb
     exact chain_clash (by omega) (by omega)
 
-theorem shareAux_lam (A : Ty) (b : Term) (env : List (Nat × Nat)) (seen : List Nat)
+theorem shareAux_lam (A : Ann) (b : Term) (env : List (Nat × Nat)) (seen : List Nat)
     (next : Nat) :
     shareAux (.lam A b) env seen next =
       (.lam A (shareAux b ((next, occurrences 0 b) :: env) (0 :: seen)
@@ -754,8 +754,8 @@ theorem share_distinct (t : Term) : Distinct (share t) :=
 theorem reduct_coherent {t₀ t : Term} (hs : Steps (share t₀) t) : Coherent t :=
   (hs.distinct (share_distinct t₀)).coherent
 
-/-- A normal form reached from a locally safe term reads back as itself. -/
-theorem reduct_readsBack {t₀ t : Term} {A : Ty} (hsafe : LocallySafe t₀ A)
+/-- A normal form reached from a rank-safe term reads back as itself. -/
+theorem reduct_readsBack {t₀ t : Term} {A : Ty} (hsafe : RankSafe t₀ A)
     (hs : Steps (share t₀) t) (hnormal : ∀ t', ¬ Step t t') : ReadsBack t (erase t) :=
   normal_readsBack (reduct_safe hsafe hs) hnormal (reduct_coherent hs)
 

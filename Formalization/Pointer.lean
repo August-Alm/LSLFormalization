@@ -15,7 +15,7 @@ the fan labels of different binders are apart, as they are in `share t`.
 
 So the token machine is sound on `share t` if the returns of the pointer machine to each
 binder come in last-in-first-out order. That is a statement about plain terms: it does not
-mention labels. `FirstRunLifo` states it for the first run on a locally safe term. It follows
+mention labels. `FirstRunLifo` states it for the first run on a rank-safe term. It follows
 from `FirstRunClear`, which does not mention the history either (`firstRunLifo_of_clear`);
 both are proved in `FirstRun.lean`.
 
@@ -235,7 +235,7 @@ theorem pathAt_of_none {t : Term} {o : Addr} (h : binderOf t o = none) : pathAt 
 
 /-- At a lambda the stacks select the occurrence of the newest exit to it. -/
 theorem select_newest {t : Term} (hd : Distinct t) (ha : Apart t) (S : Stacks) {a : Addr}
-    {A : Ty} {b : Term} (hsub : t.sub a = some (.lam A b)) {H H' : List Addr} {o : Addr}
+    {A : Ann} {b : Term} (hsub : t.sub a = some (.lam A b)) {H H' : List Addr} {o : Addr}
     (hpop : popNewest t a H = some (o, H')) :
     select (stacksOf t S H) (occs b 0 (.body :: a)) = some (o, stacksOf t S H') := by
   obtain ⟨hb, H₁, H₂, rfl, rfl, hall⟩ := popNewest_spec t a H o H' hpop
@@ -369,7 +369,7 @@ theorem ranged_le : ∀ (t : Term) (lo hi : Nat), Ranged t lo hi → lo ≤ hi
 
 /-- The labels of a lambda inside a ranged term lie in the range. -/
 theorem ranged_labels : ∀ (r : List Dir) (t : Term) (lo hi : Nat), Ranged t lo hi →
-    ∀ (A : Ty) (body : Term), t.sub r.reverse = some (.lam A body) →
+    ∀ (A : Ann) (body : Term), t.sub r.reverse = some (.lam A body) →
       ∀ π ∈ paths 0 body, ∀ (l : Nat) (sd : Side), (l, sd) ∈ π → lo ≤ l ∧ l < hi
   | [], t, lo, hi, h, A, body, hs, π, hπ, l, sd, hx => by
     simp only [List.reverse_nil, Term.sub, List.foldr_nil, Option.some.injEq] at hs
@@ -414,7 +414,7 @@ theorem ranged_labels : ∀ (r : List Dir) (t : Term) (lo hi : Nat), Ranged t lo
 
 /-- Two lambdas of a ranged term have no label in common. -/
 theorem ranged_apart : ∀ (r₁ r₂ : List Dir) (t : Term) (lo hi : Nat), Ranged t lo hi →
-    r₁ ≠ r₂ → ∀ (A₁ A₂ : Ty) (b₁ b₂ : Term), t.sub r₁.reverse = some (.lam A₁ b₁) →
+    r₁ ≠ r₂ → ∀ (A₁ A₂ : Ann) (b₁ b₂ : Term), t.sub r₁.reverse = some (.lam A₁ b₁) →
       t.sub r₂.reverse = some (.lam A₂ b₂) →
         ∀ π₁ ∈ paths 0 b₁, ∀ π₂ ∈ paths 0 b₂, ∀ (l₁ : Nat) (s₁ : Side), (l₁, s₁) ∈ π₁ →
           ∀ (l₂ : Nat) (s₂ : Side), (l₂, s₂) ∈ π₂ → l₁ ≠ l₂
@@ -599,11 +599,11 @@ theorem run_share_of_prun (t : Term) (S : Stacks) {n : Nat} {s : PState} {T : Li
 /-- The state in which the first run starts: `n` lambdas of the result are asked for. -/
 def PState.first (n : Nat) : PState := ⟨.down [], List.replicate n .q, [], []⟩
 
-/-- On a locally safe term the pointer machine never has to stop: every return is to the
+/-- On a rank-safe term the pointer machine never has to stop: every return is to the
 newest exit to its binder. Stated for the first run only; the later runs of readback start
 from the tape and the history that the earlier ones leave. Proved as `firstRunLifo`. -/
 def FirstRunLifo : Prop :=
-  ∀ (t : Term) (A : Ty), LocallySafe t A → ∀ (n : Nat) (s : PState),
+  ∀ (t : Term) (A : Ty), RankSafe t A → ∀ (n : Nat) (s : PState),
     PReach t (.first n) s → pstep t s ≠ .parted
 
 /-! ## The history and the live exits
@@ -855,10 +855,10 @@ theorem agree_first (t : Term) (n : Nat) : Agree t (.first n) := by
     | succ k ih => simpa [List.replicate_succ, tapeExits] using ih
   simp [PState.first, PState.live, h, Exit.trees_nil, boundBy]
 
-/-- `FirstRunLifo` without the history: in the first run on a locally safe term, no exit to
+/-- `FirstRunLifo` without the history: in the first run on a rank-safe term, no exit to
 a lambda lies under the tape when the token leaves for that lambda or comes back to it. -/
 def FirstRunClear : Prop :=
-  ∀ (t : Term) (A : Ty), LocallySafe t A → ∀ (n : Nat) (s : PState),
+  ∀ (t : Term) (A : Ty), RankSafe t A → ∀ (n : Nat) (s : PState),
     PReach t (.first n) s → s.Clear t
 
 theorem firstRunLifo_of_clear (h : FirstRunClear) : FirstRunLifo := by
