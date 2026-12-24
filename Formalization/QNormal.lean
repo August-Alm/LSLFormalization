@@ -284,8 +284,8 @@ theorem qreads_nf {t : Term} {A₀ : Ty} {s : Term} (hnf : Normal s) :
           have := tyAt_arity _ _ _ hτ'
           omega
       rw [erase_apps]
-      refine QReads.node hout hmin hV hres (A := bnd.ty)
-        (by simp [varTy, Exit.occ, hbo, hlam]) hlen (by simp) ?_
+      refine QueryReads.node hout hmin hV hres
+        (fun _ => ⟨bnd.ty, by simp [varTy, Exit.occ, hbo, hlam], hlen⟩) (by simp) ?_
       intro i a hi
       rw [List.getElem?_map] at hi
       cases hu : args[i]? with

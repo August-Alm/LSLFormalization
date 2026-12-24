@@ -127,7 +127,7 @@ Then:
 
 This is decidable in linear time in the size of the resulting constraint graph.
 
-Lean proves the sufficient condition, independently of this graph algorithm. `infer_sound` and `infer_complete` characterize checking a supplied decoration. `Steps.safe` preserves it, and `soundness` proves readback for that decoration. Finally, [soundness_of_ranking](Formalization/Ranking.lean) transfers the result to the original term: only the existence of the decoration matters. Neither necessity nor automatic rank inference is proved.
+Lean's [inferRanks](Formalization/RankInference.lean) solves these constraints by [bounded relaxation](Formalization/RankSolver.lean), not the linear-time component algorithm. `inferRanks_iff` proves that it succeeds exactly when `AdmitsRanking` holds. The separate `infer` checks a supplied decoration. `Steps.safe` preserves it, and `soundness` proves readback for that decoration. Finally, [soundness_of_ranking](Formalization/Ranking.lean) transfers the result to the original term: only the existence of the decoration matters. Necessity for correct readback is not proved.
 
 ## 2. Rank safety with Scott-encoded data types
 
@@ -218,6 +218,169 @@ instead.
 
 Thus the source rules cannot guarantee unrestricted normal-form readback. But when $d$ is an actual `Box` value, both matches extract the same field. This example does not refute correctness for closed programs returning first-order data.
 
+### Direct Scott ranking: nested projections
+
+Consider a sequence of matches on globally bound boxes, each with one Boolean field.
+Return one of the bound fields unchanged. For example, `a b a` means
+
+```text
+λa b. a (λx. b (λy. a (λz. ...)))
+```
+
+**The selected match must be the last use of its box in the sequence.** Returning
+`x` fails; returning `y` or `z` succeeds. Repetition before the selected match is
+harmless. The proposed source rules admit all three projections with rank zero
+for primitive boxes and Booleans.
+
+Here is the argument for this family. Write $s$ for the selected box, $F_i$ for
+the rank of box $i$'s field and $K_i$ for its continuation rank. The selected
+field crosses precisely the later continuations. Thus
+
+$$
+F_i < K_i,\qquad K_i\ge F_s,\qquad K_j\le F_s\text{ for every later match }j.
+$$
+
+The middle inequality can be imposed throughout: each match returns the selected
+field, possibly through further matches. A later use of $s$ gives $F_s<K_s\le F_s$.
+Otherwise, starting with the canonical field rank $m$, take $F_s=m+1$, every other
+$F_i=m$, and $K_i=F_i+1$. Give every branch the selected field's full result type
+and each box rank $K_i+1$. For Scott Booleans $m=1$; raising the outer arrow
+increment suffices. The boxes themselves are global, so there are no other local
+captures. This argument is specific to projections, not arbitrary branch bodies.
+
+[Scott.lean](Formalization/Scott.lean) proves `feasible_iff` for these reduced
+inequalities over arbitrary lists. The connection to the term compiler is tested,
+not proved in general: all 258 choices of a nonempty two-box sequence of length
+at most five and a returned field agree with `inferRanks`.
+
+**Sharing a function can have the same effect as sharing a box.** Compare these
+closed programs, writing `box v = λk. k v`:
+
+```text
+(λa b. a (λx. b (λy. x))) (box true) (box false)
+(λf. f true (λx. f false (λy. x))) (λv. box v)
+```
+
+The first admits a ranking. The second does not: both calls share the ranked
+codomain of `f`, even though they deliver different fields. One outer beta step
+duplicates the factory syntax and restores rankability. This illustrates why
+preservation under reduction does not give preservation under expansion. Both
+closed programs reduce and read back as `true`, as does matching `box true`
+twice through one binder. These checks separate rejection from readback failure;
+they do not establish the first-order conjecture.
+
+**Bounded naturals.** Taking $N_0=R$ with $R$ the Scott Boolean type, `natTy_rank`
+proves the canonical rank of $N_d$ is $1+2d$. At depth one, zero ignores the
+successor branch. Each further layer passes its predecessor to that branch.
+For numerals zero through seven, `inferRanks` returns exactly the corresponding
+canonical types $N_1$ through $N_8$. These are distinct finite types, not one
+recursive simple type.
+
+### Rank polymorphism: a counterexample to sharing
+
+Can we infer a constraint scheme for a closed definition, instantiate its ranks
+independently at each occurrence, and still share **one** implementation? No,
+even when the simple types are identical, the definition is a closed lambda in
+normal form, and the program returns a Boolean.
+
+Let $B=O\to O\to O$ be the Scott Boolean type. Consider the following term,
+where `let` is ordinary lambda application and `a`, `b`, `z`, `w` have type $B$:
+
+```text
+let t = λf. λx. f (f x) in
+    λa. λb. t (λz. λu. t (λw. λv. z v) b u) a
+```
+
+Apply the whole expression to `true` and `false`, in that order. Both uses of
+`t` have the simple type $(B\to B)\to B\to B$. The inner step ignores `w`
+and returns an eta expansion of `z`. Consequently the outer step acts as the
+identity on Booleans and the result is `true`.
+
+The two uses require different **ranks**, not different simple types. The inner
+step captures local `z`, so its rank must be at most $r(z)$. With a single
+ranked type for `t`, the two step domains coincide, forcing
+
+$$
+r(z)\ge r(\lambda w.\lambda v.z\,v)>r(w)=r(z).
+$$
+
+With independent instances, give the outer carrier rank two and the inner
+carrier rank one. Only the outermost arrow increment of $B$ changes. The inner
+step has rank two, so the capture is legal. The eta expansion is important:
+`z v` uses the same component types, but `λv. z v` can have a lower outer rank
+than `z`. The two copies of `t` are each rank-safe at their respective types.
+
+[RankPoly.lean](Formalization/RankPoly.lean) proves `sharing_counterexample`:
+one beta step gives the rankable expansion, the original shared term reduces to
+a normal form erasing to `true`, and its initial context semantics **cannot**
+read back that normal form. This is not a timeout. Reading `true` requires a
+root run on `qq`. After 16 transitions the machine enters a segment that returns
+every 28 transitions to the same position and multiplicative tape, regardless
+of the sharing stacks. The proof excludes every possible successful run.
+
+**Implementation consequence.** Reuse the constraint scheme, but give independent
+instances separate syntax before `share`. Check the resulting whole term with
+`inferRanks`; `soundness_of_ranking` then applies to that term. To retain one
+shared definition, impose one ranked interface and check the actual shared
+program. An implementation may try grouping compatible calls, but should recheck
+the grouped term: equalities for free variables and the surrounding capture
+constraints still matter. Merely checking each specialization in isolation is
+not a proof about the original graph.
+
+This refutes a polymorphic extension of the source rules that allows this shared
+`let`. It does **not** refute the monomorphic first-order conjecture: the same
+ordinary argument capture already fails in the source, without any Scott match.
+
+### Which affine restriction?
+
+**Checking just the exported parameters is insufficient.** Replace the shared
+iterator in the preceding example by the closed normal form
+
+$$
+W = \lambda k.\; k\,(\lambda f.\lambda x.\;f\,(f\,x)).
+$$
+
+Bind `w` to $W$ and replace each occurrence of `t` by `w (λi. i)`. The sole
+parameter `k` occurs exactly once. But the nested `f` still occurs twice.
+[Wrapper.parameter_only_fails](Formalization/RankPoly.lean) proves the expanded
+term admits a ranking and the shared term normalizes to `true` but cannot read
+back that result. The failing root run has a 44-step prefix and an 84-step
+repeating segment. Testing just the outer lambda spine misses the internal fan.
+
+**Full affinity gives a positive local result.** Consider a closed definition
+`d` in ordinary syntax (no pre-existing paths), with *every* binder in its
+entire body used at most once. Calls may be arbitrarily numerous; this restriction
+is on `d`, not on its clients. [Affine.lean](Formalization/Affine.lean) proves:
+
+* `no_fans`: initial sharing leaves such a definition unchanged and consumes no
+    fan labels. A binder used zero times also needs no fan.
+* `uniform_run`: at any position and for any multiplicative tape and fuel, the
+    outcome of a fan-free run is independent of the incoming sharing stacks. Every
+    successful run returns those stacks unchanged.
+* `call_eq_copy`: push a caller's occurrence path, run the definition, then
+    select the returning occurrence. For any pairwise clashing paths, the result
+    equals running a separate copy and returning directly to that caller, including
+    the outgoing tape and stacks. The equality also covers absence of a root answer.
+
+Here is the **composition argument** for `let t = d in body`. Closedness means
+the only way out of `d` is through its root: no free-variable wire can go to the
+surrounding graph. On entering at an occurrence of `t`, the token pushes that
+occurrence's path. The routing theorem shows that on exit it pops exactly that
+path and resumes at that occurrence. Thus one can replace each complete visit by
+a visit to a private copy, or conversely. An unfinished visit cannot yield an
+outside answer in either graph. The remaining fans agree up to renaming labels:
+inlining removes the fans of `t`, and inserts neither new fans nor occurrences
+of surrounding variables. Comparing finite successful runs in both directions
+therefore preserves definedness, including the least successful query used by
+readback. The specialized term still needs a consistent ranking as a whole.
+
+This last passage from isolated calls to arbitrary enclosing terms is a paper
+argument, **not yet a Lean theorem**. In particular `call_eq_copy` models the
+boundary explicitly; it does not prove the decomposition of `run` on an embedded
+subterm. It would be invalid to use the root-only argument for an open definition
+that captures a shared helper. Both the Scott factory and the variant replacing
+Church `2` by Church `1` satisfy full affinity and pass the closed readback checks.
+
 ### A unified formulation
 
 Extend the constraint graph of part 1 with storage and branch captures. After identifying ranked types as required by typing, the complete source-level rules are:
@@ -239,12 +402,643 @@ $$
 
 The same test rejects both this declaration and the circular capture in part 1.
 
-### What to investigate next
+## 3. Separate compilation and research priorities
 
-1. **Rank inference.** Implement the constraint graph of part 1 and prove that it produces a certificate exactly when `AdmitsRanking` holds.
-2. **Direct Scott ranking.** Apply that theorem to translations admitting a rank-safe simple typing. Use these cases to isolate where the source rules admit more programs.
-3. **Rank-safe algebraic data.** Start with a narrower conjecture, following the [evaluation model of Optimal](../Optimal/README.md#L377): if a closed, rank-safe program evaluates to a finite first-order constructor value, the context semantics of its Scott translation reads back as the encoding of that value.
+Compile a library definition once to a relocatable graph and an interface. A client
+and the linker may inspect the interface and use sites, but never the graph to
+decide how to instantiate it. They may copy the compiled graph, freshen fan labels
+and relocate imports without recompiling the body.
 
-For the third step, investigate a pointer machine with primitive constructor and case transitions and relate its runs to the Scott translation. The central proof obligation is the LIFO argument from part 1: why can the temporary exits used to select a branch and deliver its fields never hide a conflicting exit, even though storage guarantees only a weak decrease?
+| Interface component | Meaning |
+|---|---|
+| Type | Ordinary rank-1 polymorphism, restricted to top-level definitions |
+| Rank scheme | Weighted inequalities between visible type occurrences, including component equalities and absolute lower bounds |
+| Sharing certificate | When multiple instances may use one implementation |
+| Imports | Required instances of dependencies, related to the definition's own interface |
 
-For reusable definitions, investigate rank polymorphism: infer constraints once and instantiate them at each use, while respecting the rank equalities required by sharing.
+A top-level name denotes an instantiable artifact; a lambda parameter or local
+`let` denotes one monomorphic value, in both types and ranks. Initially exclude
+polymorphic recursion. Start with fresh instances at each use. Merging compatible
+instances is optional: require a common ranked interface, or a certificate that
+justifies independent ranks. Full affinity is a candidate for the latter, subject
+to the composition proof above. Sharing across different simple types requires
+separate justification. Keep import variables visible to the linker if they
+determine dependency instances, even when clients need only the public scheme.
+
+### Exact rank projection
+
+[RankProjection.lean](Formalization/RankProjection.lean) represents $u\ge v+k$
+by a directed edge with a natural weight. Either endpoint may be the constant
+zero, distinct from variable number zero. To eliminate $x$, combine each
+$u\ge x+p$ with each $x\ge v+q$ to obtain $u\ge v+(p+q)$. Include $x\ge 0$
+among the lower bounds. Replace $x\ge x+k$ by $0\ge 0+k$ so even a disconnected
+contradiction survives. Keep only the strongest weight for each ordered pair.
+
+For edges $E$, visible variables $V$ and **every** client assignment $r$,
+`project_iff` proves
+
+$$
+r\models\operatorname{project}(V,E)
+\iff \exists s.\;s\models E\;\land\;s|_V=r|_V.
+$$
+
+`project_public` proves no private variable occurs in the result. `project_edges_iff`
+specializes the theorem to the existing rank compiler's strict and weak edges.
+`reconstruct_spec` certifies a witness: restore variables in reverse order, taking
+the maximum of their lower bounds. Reconstruction uses the original constraints;
+it is not needed to check a client assignment against the exported summary.
+The summary is exact, not necessarily irredundant. This is a constraint theorem,
+not yet a separate-compilation theorem for terms or graphs.
+
+## 4. Phase I: a declarative source calculus
+
+[Source.lean](Formalization/Source.lean) defines a source language separate from
+the lambda calculus of the readback proof. `Admits decls library main T` asks
+whether a finite ranked data table and a ranked type matching `T` exist at which
+the closed client checks. The source supplies simple annotations, not ranks.
+This specifies acceptable instances, not an inference algorithm or a claim that
+every instantiation is acceptable.
+
+### Types and data
+
+Types are a base, a type parameter, an arrow, or a named data family applied
+to simple types. Only top-level groups quantify parameters. Within one instance
+each parameter denotes one **entire ranked type**. Distinct parameters may get
+different decorations of the same simple type. Requiring repeated occurrences
+of one parameter to agree is a conservative choice. Ordinary arrow occurrences
+retain independent increments as in part 1.
+
+A data declaration lists its constructors and their field types. A ranked data
+type is a slot in a finite table recording the family, ranked arguments, rank
+and ranked fields for every constructor. `TableOK` checks arities, field types
+and weak storage bounds. Construction and matching at the same slot use exactly
+the same ranked fields. One family may have several slots. A recursive list
+tail can point to its own slot without unfolding a recursive type. A stored
+function with that slot as its domain is impossible (`no_negative_self`). This
+is not a general positivity or termination check.
+
+### Terms and groups
+
+`Checks` uses the zones of part 1. `var` and `bind` are monomorphic; `bind_iff`
+identifies local `let` with lambda application. Constructors are saturated.
+`Fields` checks each field as an argument at its stored type. `Branches` checks
+one body per constructor, in declaration order, at a common result type. It
+filters the outer environment at the result rank **before** adding the pattern
+variables as locals. The last field has index zero. The scrutinee gets no
+additional filter. Term, parameter, group and member indices are separate.
+
+* `ref group member [types]` instantiates a top-level member at explicit simple
+    type arguments. Each use can choose a fresh valid ranked instance.
+* `recur member` supplies no type arguments. A group has one shared parameter
+    vector and one ranked interface per member for the entire instance. All bodies
+    check against that vector simultaneously. `recursive_unique` fixes a recursive
+    reference's type even across different contexts.
+* `exports` lists groups newest first. Each sees only older imports and its own
+    recursive vector. `Instance` checks reusable bodies starting in argument mode,
+    since clients may use them inside arguments. The closed main expression starts
+    in global mode. A reusable function may therefore be more constrained than
+    the same lambda at the root of a program.
+
+`Imports` is an abstract relation on group, member, ranked arguments and result.
+The reference interpretation `exports` uses bodies to define that relation;
+it checks groups on demand, not unused declarations. Replacing it with opaque
+schemes is a later obligation. Nothing here licenses graph sharing between
+independently instantiated references.
+
+### Checked examples
+
+[SourceExamples.lean](Formalization/SourceExamples.lean) gives Lean derivations:
+
+| Definitions | What was checked |
+|---|---|
+| `id`, `const`, `twice` | Arbitrary valid ranked parameters; a closed client uses `id` at two different simple types. |
+| `compose` | `λf g x. f (g x)` checks when the rank of `x` is at least that of `g x`, since `x` is local in a reusable body. |
+| `headOr`, `append`, `map`, `foldr` | Concrete instances over recursive list layouts, including mapping a base to a function type. |
+| `reverse` | A recursive instance importing `append`, and a closed client applying it to `Nil`. |
+| Alternating keep and skip | Two members of one mutually recursive group call each other at fixed interfaces. |
+
+In `Cons (f x) (map f xs)`, the first field captures the pattern variable `x`.
+In the isolated context of local `x : A` and `f : A → B`, `map_field_iff` proves
+that checking this field is equivalent to $r(A)\ge r(B)$, regardless of the
+increment on the function arrow. A rank-zero input base fails with a rank-one
+function output. Raising the base to rank one works in the complete list
+instance. The restriction is on ranked instances, not on mapping base types
+to functions.
+
+### Research sequence
+
+### Phase II: first-order observations
+
+[SourceEval.lean](Formalization/SourceEval.lean) gives call-by-name evaluation
+independent of the target. A delayed expression remembers its lexical variables
+and owning group. Only the selected branch runs; its last field is variable zero.
+Observation demands a finite constructor tree, rejecting a function at any
+observed position. Successful observations are unique across all fuel bounds,
+including for recursive groups. This is not a termination theorem.
+
+[SourceScott.lean](Formalization/SourceScott.lean) compiles constructors as
+closed functions taking fields before continuations. A case carries its family
+index (default zero), checked against the scrutinee layout, so branch arities
+come from declarations. The reference translation expands each acyclic reference
+independently; it rejects `recur`. This specifies the target term, not a linker
+or a requirement to inspect imported bodies during rank analysis.
+
+`Scott.Correct` asks that for an admitted program, every successful source
+observation and compilation agree with `ReadsBack` of the **initial** shared
+term. It does not assert existence of a compilation or observation. `certified`
+uses uniqueness on both sides and soundness of executable readback to turn a
+successful finite check into this relational statement. Failure of a bounded
+check would not establish a counterexample.
+
+* [SourceNat.lean](Formalization/SourceNat.lean): `Unary.nested_correct` covers
+    every numeral under any number of `match Succ e with Zero => Zero | Succ x => x`
+    wrappers. Separate theorems give admission at a single recursive rank-zero
+    slot, evaluation and compilation. The proof follows the token through the
+    unchanged constructor applications. Entry and return through a wrapper each
+    take 24 transitions, preserving any caller tape and fan stacks. The numeral
+    proof composes routes to fields and rules out shorter queries. These terms
+    are affine; no recursive simple lambda type or fixed bound is used.
+* [SourceScottExamples.lean](Formalization/SourceScottExamples.lean): all eight
+    choices of two bits and a projection through one shared box factory satisfy
+    `Correct`. The outer projection captures a field across another match at the
+    same rank. The two-element reverse example tests recursive source evaluation
+    and imported append only.
+
+* [SourceSharing.lean](Formalization/SourceSharing.lean): `Unary.Shared.correct`
+    proves readback for the grammar `e ::= Zero | Succ e | inspect e`, where
+    `inspect e = let x = e in match x with Zero => x | Succ _ => x`. The source
+    checker admits every such program, including `inspect` inside stored fields.
+    Separate theorems establish evaluation and compilation. `labels` identifies
+    the two fans inserted by `share` for each three-use binder. No beta step or
+    simplification of the identity match is used.
+
+The compositional step is `fork_pass`: the child must answer a constructor
+query and its reverse for any tape suffix and incoming stacks. A successful
+child query that restores its incoming stacks then passes through the shared
+match unchanged. The test path is popped **before** the selected branch pushes
+its own path. Returning through the branch pushes a fresh test path for the
+reverse query. `fork_block` transports stuck queries, needed for minimality.
+The proof also covers queries below arbitrarily many stored successors.
+
+### General finite data theorem
+
+[ScottSound.lean](Formalization/ScottSound.lean) no longer restricts the shape
+of the program. `pointer_value` applies to **any** term reducing to a term whose
+erasure is the successful encoding of a finite source value. Neither lambda
+typing nor ordered returns are assumptions of this pointer theorem. Each node
+selects one of its own leading lambdas; its fields start new frames, so there
+is no need to resolve a captured variable across frames of the result. This
+argument concerns the result only, not the intermediate functions or branches.
+
+`QueryReads false` omits the annotated arity bound of `QReads`. Both use the
+same beta simulation. `OutputPoint` follows the actual number of arguments on
+the output tape and passes the full history to child queries. `graph_value`
+transfers the result to the initial token graph given `OrderedReturns`: no
+reachable query from such a point attempts an out-of-order return. This is a
+sufficient condition. `failure_has_parted` gives a necessary witness for a
+readback failure after reduction to the expected tree; a timeout is not such
+a failure, and a `.parted` state alone does not prove wrong readback.
+
+`correct_of_ordered` separates the two outstanding general obligations:
+
+1. `Adequate`: source evaluation and successful compilation imply a beta
+    reduction of the shared translation to the encoded result.
+2. `OrderedReturns`: derive the exit-order condition from source admission
+    for arbitrary branches and fields, or find a counterexample. The earlier
+    shared inspection proof assumes restored stacks, whereas the general
+    transfer theorem allows live exits between queries.
+
+Recursive definitions additionally need a target semantics for recursive calls.
+
+### Exit ordering on the plain translation
+
+[ExitOrder.lean](Formalization/ExitOrder.lean) proves `ordered_share_iff`:
+pointer exit order is identical before and after assigning fan paths. More
+generally, the pointer step depends only on erasure. This does **not** say
+that token readback ignores sharing paths.
+
+Two invariants hold without typing or rank assumptions, including when a
+query starts with exits carried over from a parent:
+
+* The log length is the argument depth of the current position. Each saved
+    log accounts for the depth difference between its occurrence and binder.
+    In particular a completed root query leaves no entries in the running log.
+* History is a permutation of the bound occurrences in the tape, running
+    log and recursively saved logs, with multiplicities. A child adds only
+    an unbound outside marker. A return can never fail for lack of a history
+    entry (`parted_conflict`).
+
+[ScottOrder.lean](Formalization/ScottOrder.lean) gives the exact remaining
+test (`ordered_iff_no_site`). At a reachable return to a lambda, the exit
+requested by the tape must not differ from the newest occurrence for that
+lambda in history. Both addresses are live. Simultaneous liveness alone is
+not a failure. In particular, repeated exits to the same syntactic occurrence
+are indistinguishable to this check.
+
+`failure_site` localizes a readback failure after reduction to the expected
+tree to a binder with at least two syntactic uses, outside every valid Scott
+constructor combinator. This excludes both its curried field parameters and
+its continuations for arbitrary arities. It does not exclude the handlers
+supplied by a match, or the expressions passed as fields. `ordered_affine`
+also applies to untyped affine translations.
+
+A sufficient invariant (`SeparatedQueries`) checks the tape below each
+variable exit and each matching return. Any exit there for the same binder
+must name the same occurrence. This weakens the earlier `Clear` condition,
+which forbids even identical occurrences. `correct_of_separation` combines
+this invariant on the plain translation with adequacy. Deriving separation
+or the exact no-conflict condition from source ranking remains open. The
+ordering obligation covers all output points, even for programs without a
+finite first-order result, so a counterexample to it would not by itself
+refute finite-data correctness.
+
+### Dynamic rank bounds and their limit
+
+[SpineOrder.lean](Formalization/SpineOrder.lean) eliminates **all global
+binders**, even in untyped programs. `ReturnConflict.local_binder` proves
+that a reachable conflict has positive argument depth. The proof maintains
+history agreement separately for each global binder. It does not assume that
+the local histories agree. A global exit on the spine is routed to its own
+lambda, and the log invariant prevents a local saved exit from hiding a
+global one. Both properties survive entry into a child query.
+
+[SourceGuards.lean](Formalization/SourceGuards.lean) transports visibility
+through successful compilation. The resulting `Decorated` proposition alone
+forgets type structure: `decoration_insufficient` in
+[SourceOrder.lean](Formalization/SourceOrder.lean) gives an all-zero marking
+of the failing untyped self-application. This is not a source derivation.
+
+`ordered_of_ranks` is a sufficient criterion on a fixed marking:
+
+* `LogRanks`: at a local variable exit, the binder is marked local and each
+    bound entry being saved has rank at most some crossed threshold. The
+    lexical visibility proof bounds those thresholds by the variable rank.
+    `nested_live` propagates the bound through arbitrarily nested saved logs.
+* `TapeRanks`: at a use or matching return of a duplicated local binder,
+    bound exits on the remaining tape have strictly smaller rank. Only the
+    roots need comparing, not their saved logs.
+
+The second condition is **too strong for a given source ranking**. Consider
+`let f = fun d => match d with Box x => match d with Box y => x in f (Box true)`.
+The box and Boolean field both have rank zero in `EqualRank.checked`. At a
+use of `d`, an exit for `x` is on the tape. `EqualRank.strict_fails` rules
+out the strict comparison for any marking assigning these binders equal
+ranks. `EqualRank.correct` proves successful readback. The comparison rejects
+distinct binders of equal rank, whereas an actual conflict requires distinct
+occurrences of the **same** binder. This does not rule out other markings.
+### Equal ranks: follow saved occurrences
+
+For a boundary at occurrence `o` of binder `b`, the dangerous addresses are
+the **other** occurrences of `b`. The field `x` in the example is not one of
+them. But comparing only the addresses of tape roots would be unsound as a
+proof step: `x` could have saved another exit, which in turn could hide a
+rival use. In the 44-step trace `x` actually saves the constructor continuation.
+
+`ordered_of_ties` keeps the lexical guards and `LogRanks` but replaces
+`TapeRanks` with a `TiePolicy`. Strictly lower ranks still discharge the
+whole saved subtree. On equality, the policy permits a set of occurrence
+addresses for this particular `(b, o)`. It must include every tied tape root,
+be closed under immediate equal-rank saves, and exclude every rival. The
+empty policy recovers strict descent. `inherit_live` lifts the immediate
+checks to arbitrary nesting and arbitrary output points. `separated_of_barriers`
+gives a rank-free variant for duplicated binders isolated from other local saves.
+
+There is no need to guess the sets. `tie_policy_iff` proves that a policy
+exists exactly when `WeakTape` holds and the least relation `TieReach`,
+generated from tied tape roots by equal-rank save edges, never reaches a
+rival. This characterizes the **proof criterion**, not ordering itself.
+Edges can come from different runs. The relation still quantifies over
+reachable states; it is not a static analysis or a requirement to inspect
+compiled library bodies. The callback below refutes the joint criterion
+even when all the edges come from one run.
+
+### The closed projection is ordered
+
+The open Scott normal form `λd. d (λx. d (λy. x))` exhibits wrong binder
+resolution on token readback. The closed application to `Box true` has a
+different query protocol. [QueryPrefix.lean](Formalization/QueryPrefix.lean)
+proves `EqualRank.ordered` independently of the tie criterion. This is
+`OrderedReturns` on the initial shared translation, not just successful
+readback of one value.
+
+In general, `QueryPrefix.Exchange.ordered` suffices when a fixed number of
+questions at the root yields one exit and history, and querying that exit
+with that history restores the questions and empty history. Short inputs
+must get stuck safely, including when interrupted by an outside marker.
+`Finishes.extend` transports successful runs over arbitrary tape suffixes.
+The two resulting tape forms are closed under child queries, so neither
+query length nor depth needs a fuel bound. For the projection, two questions
+and the returned exit exchange in 111 transitions each way. This argument
+does not extend automatically to heads returning fields.
+
+### A rival can be present without returning out of order
+
+[Callback.lean](Formalization/Callback.lean) uses the same rank-zero Boolean
+and box layouts. The two arms are deliberately separate source occurrences.
+
+```text
+let f g d flag =
+    if flag then match d with Box x => g x
+                    else match d with Box y => g y
+in f (fun z => f (fun u => u) (Box z) false) (Box true) true
+```
+
+The callback invokes the same compiled `f` with the opposite flag. In the
+root query with two questions, the occurrence of `z` saves the false-arm
+use of `d` at step 140. At 146 the occurrence of `x` saves `z`. At 148 the
+true-arm use of `d` has `x` on the remaining tape. Thus the rival is in
+the actual saved tree, not merely in a union of possible edges.
+
+`rival_of_equal` exhibits the path for every marking assigning equal ranks
+to `d`, `x`, and `z`, irrespective of generated binders. `rival` shows
+that guards, log bounds and weak tape descent force those equalities:
+the two saves and the tape root give `rank d <= rank z <= rank x <= rank d`.
+`not_separated` refutes separation directly, and `no_policy` rules out the
+combined proof criterion for every marking.
+
+Yet `admitted`, `evaluates`, `correct` and `ordered` all hold. The forward
+and reverse queries each take 323 transitions. A proof of source ordering
+must allow this overlap. In particular it cannot demand agreement between
+history and preorder of the live trees at every step. A possible next
+invariant is to track when a suspended rival can become the requested
+return relative to newer uses of its binder. Mere presence is too strong.
+
+### Restoring agreement after an overlap
+
+[Excursion.lean](Formalization/Excursion.lean) replaces the requirement that
+history agree with the live traversal at every step by `Checkpoints`. At a
+reachable agreeing state, either the old separation check holds or a nonempty
+finite sequence of successful transitions leads to another agreeing state.
+Intermediate states need not be separated or agree. The invariant is that
+some agreeing state is reachable, possibly in zero steps. Determinism forces
+each step of an outstanding excursion, so neither a conflict nor a completed
+query can interrupt it. At completion the outstanding path must have length
+zero. This recovers agreement for the next child, proving `Checkpoints.ordered`
+without a bound on query length, depth or the number of excursions.
+
+`Callback.bracket` checks a local transition from the outer variable down to
+the same occurrence up. In 27 steps the machine consumes two questions and
+adds one Boolean exit. The field's saved list and the older history are
+arbitrary and pass through unchanged. The active caller and constructor
+continuation are temporarily consumed and reinstated. `Restores.replay`
+allows histories to be interleaved differently across binders. Thus
+`Callback.restore` works from any agreeing history when the suspended list
+contains no exits of those two active binders. It may contain any number of
+exits of `d`, including distinct uses. `Callback.overlap_restores` verifies
+the actual frame at step 148, including the rival, with arbitrary neutral
+tape suffixes. Agreement is restored at step 175, before the inner return.
+
+The local proof does not use `Callback.ordered`. Conversely, it is not a
+derivation of `Checkpoints` for every query of the program. The open source
+obligation is to explain all unseparated agreeing states by local transitions
+of this kind or some other safe rule. In particular the 27-step calculation
+uses the concrete callback code, not merely its source rank.
+
+### Composing a suspended field route
+
+[BoxRoute.lean](Formalization/BoxRoute.lean) factors out the field traversal
+inside the callback. A `Route` goes down into a subterm and back up at the
+same address. Its two ports describe the tape and the active history entries.
+It works for every ambient log and older history, restores the log, and
+specifies the final history up to per-binder stack equality. Active entries
+must be bound inside the subterm. This is a semantic contract, not a claim
+that all subterms have such routes.
+
+`Route.protect` puts a newer exit for any external binder ahead of the
+active history. The route still runs and that exit is available to pop
+afterwards. The proof uses address containment, not a rank inequality.
+`Route.boxed` wraps a child route in a one-field Scott constructor. The
+suspended exit is passed through unchanged, with no restriction on its
+saved tree. `Route.matched` covers an independently routed branch;
+`Route.projected` follows a real pattern-variable use into the field and
+back. `Route.restore` lets a caller supply the approach and return runs
+and agreement at the endpoint without inspecting the route's interior.
+
+`Implements` quantifies over successful compilation and all embedding
+addresses. `Implements.boxed` and `Implements.projected` lift a field
+contract through a single-constructor, single-field family. `bit_routes`
+supplies both directions for the Boolean examples. `callback_routes`
+instantiates both directions at the actual boxed Boolean, for any suspended
+exit and any tape tail. The surrounding higher-order caller still needs
+its own proof. In particular this does not derive a route from `Checks`
+for a general captured variable, arbitrary match or function call.
+
+### What a programmer could check
+
+Do not replace source ranking with `Route`. A route is evidence for the
+compiler proof, not a test that a user should have to simulate. The policy
+below is exploratory; it does not change `Admits`.
+
+**Scope test.** Draw a boundary around the expression being certified. For
+each variable use named by its interface, resolve the name to its declaration
+before comparing scopes (shadowing matters). The declaration must be inside
+the boundary. `Lexical.internal_iff` proves this for a bound occurrence inside
+the region: its zero-based index must be smaller than the number of lambdas
+between the boundary and the occurrence. With names, this is ordinary free
+variable analysis. A pattern introduces its fields only in that branch; a
+let introduces its name in the body, not the right hand side. Imported
+definitions are not local variables.
+
+If no interface is available, assume every use inside the expression may be
+active. `Lexical.noCapture_iff` proves that for ports drawn from there, both
+requiring locality for every such port and forbidding every capture of an
+enclosing binder say exactly the same thing. This does not show that actual
+ports originate inside, or prove the `run` part of `Route`. In particular,
+closedness alone does not certify the computation. For `fun x => fun z => x z`,
+the inner function captures `x`; the outer function does not. Requiring
+every argument to be closed would even reject `fun x => f x` at the argument
+`x`. Do not use that as a default language rule.
+
+**Independent sufficient rule for ordering.** Treat the main expression as
+on the root spine. Lambda bodies, function positions, let bodies and match
+scrutinees inherit the current mode. Enter local mode in application arguments,
+let right hand sides, constructor fields and match arms. Stay local once
+there. A binder introduced in local mode, including each pattern field, may
+have at most one written use. Sum uses across arms, not the maximum. Outer
+spine binders are unrestricted. For a definition intended to work at any
+use site, start in local mode. A compiler could report both use sites and
+the boundary that made the binder local. A library could publish the result
+of the local-mode check, provided imports are closed and checked likewise.
+
+`Lexical.diagnostics` implements this second test on unshared lambda syntax,
+not a source parser. `sound` and `complete` characterize its reports exactly;
+`ordered` proves that no reports implies ordered returns. Scott constructor
+binders are affine (`constructor_once`). A source implementation would retain
+the binding locations through elaboration or prove the equivalent source
+counter correct. No such source map or modular interface is assumed here.
+
+For the callback, the report is `g` twice and `d` twice, once in each arm.
+The diagnostic should read e.g. "The local parameter d is used in both arms;
+this check permits one use across the whole body." It must not claim that
+the program reduces incorrectly: `Lexical.conservative` proves otherwise.
+This test is a sufficient fallback, not the lexical translation of `Route`.
+For a more permissive surface rule the missing theorem is a syntax-directed
+derivation of the active interface and run behavior for captures and calls.
+Keep ranking until such a replacement has a soundness proof and a usable
+diagnostic for every failed premise.
+
+### Weak tape descent fails across ranks
+
+`WeakRanks` gives a closed Boolean counterexample to `WeakTape`:
+
+```
+let id = fun b => b
+let worker = fun d =>
+    (if (if d then d else d)
+     then (fun x => x true)
+     else (fun x => x true)) id
+worker (id true)
+```
+
+Both lets are monomorphic. Write T for the ranked domain of id. Its body
+forces its codomain to be exactly T. The final call therefore gives d type T,
+and the argument to the outer choice gives x the type of id, T -> T. Thus
+rank(d) < rank(x), independently of slots or arrow slack. `extract` projects
+every source derivation to `Slice`; `strict` proves this gap even from the
+projected premises alone. `arm_param` inverts the selected branch.
+
+After 105 steps on the root two-question query the machine is leaving the
+first d with x at the root of a remaining tape tree. The binder of d is local
+and duplicated. `tape_bound` would require rank(x) <= rank(d). `no_extension`
+rules out every marking preserving just these two source ranks, even allowing
+arbitrary generated ranks. This is a direct root, not a hidden saved exit.
+The match can return a function of higher rank than its scrutinee; neither
+branch needs to capture d. The graph reads back true (`correct`). This refutes
+the proposed weak conjunction, not source correctness or `LogRanks` alone.
+
+### Control selection above suspended exits
+
+`Control.reach_frame` lifts any successful finite pointer path over an arbitrary
+tape suffix and an arbitrary older history. A successful pop already found its
+entry before reaching the suffix. This does not extend a failed pop. A
+`Bracket` is a nonempty path preserving both history and live occurrence
+lists per binder at its endpoints. `Bracket.restore` transports agreement
+across it, even when the two suffixes contain rival occurrences. `Shielded`
+also permits reordering history across different binders. `Control.ordered`
+only requires separation at agreeing queries without such a certificate.
+
+In `WeakRanks`, cut the tape just above x at step 105 and remove x from
+history. Both visits to d complete in the remaining machine in 55 steps.
+History and live occurrence lists are unchanged at the endpoints. Reinsert
+x and replay to recover the actual step-105 restoration (`Selection.actual`).
+`Selection.stress` inserts a different occurrence of d instead: separation
+fails but restoration still holds. This second state is synthetic, not an
+assertion about reachability. The certificate is local to this interval.
+
+Separately, `Switch.route` composes reversible dispatch with a selected
+branch route. The selector can leave multiple pending history entries bound
+outside the branch. They commute with the branch's local endpoint entries.
+`computed` constructs a switch from forward and reverse Boolean routes;
+`selected` lifts this through source compilation for any family with two
+nullary constructors. Only the chosen arm needs a route, though both arms
+must compile. No comparison of selector and result ranks is used. Deriving
+such routes for arbitrary captured variables from source typing is open;
+the concrete d trace above uses a nonempty environment, not this derivation.
+
+### Environment routes for arbitrary Scott elimination
+
+`Environment.Port` names the active tape, log and history. Unlike `BoxRoute`,
+these operations can use an enclosing binder and change the active environment.
+`Route.frame` permits any further tape suffix and older history. The log is
+explicit: crossing an argument edge can read it, so it is not inert padding.
+
+`casesRoute` handles any successfully compiled match. Split the handler list
+at tag i, with j later handlers and k fields in the chosen constructor. The
+selector consumes i+1+j questions above the input tape. Its answer has i
+questions, a continuation pointer and k questions above the branch tape.
+The machine skips the earlier handlers, moves the pointer into the log and
+enters k field lambdas. On return a second selector route consumes the answer
+shape with the branch's *output* environment. Only the selected body needs a
+route. `compiledCases` gets its code, position and arity from the compiler.
+
+`capturedWith` splits the log by lexical argument depth, delegates the binder
+excursion, and restores the saved prefix when the requested occurrence is
+newest for that binder. Other binders may have newer entries. `capturedArm`
+reduces a branch returning an enclosing applied parameter to an argument route
+with the handler token saved, irrespective of k. `pattern` instead routes a
+pattern variable to a selector field query, with one question per preceding
+field. `Projection.second` exercises this on tag 1 of 3 with two fields,
+projecting a Boolean across arbitrary unused fields and handlers. The extra
+history entries above the pattern occurrence matter even in this example.
+
+These are conditional composition rules, not a new admission test. Deriving
+selector and field routes and binder-specific pop obligations for arbitrary
+ranked closures, especially with repeated calls, remains open. The rules do
+not assert agreement or ordered returns at every intermediate state.
+
+### Constructor formation and field selection
+
+`Formation.sourceInspection` derives both selector routes of a compiled
+constructor for any valid tag and arity, including zero fields. No argument
+route is needed to inspect the tag. `Formation.sourceField` uses only the
+selected argument's route. The compiler's reversed field indices are accounted
+for: field i with j fields after it is bound at de Bruijn index count + j
+in the constructor body. The handler occurrence saves no log entries. The
+generated field occurrence saves one: the entire pattern request, including
+its own saved environment. The child sees this nested request on its log.
+
+`Formation.field` allows an arbitrary returned history with a proof of the
+generated binder's pop and requires the pattern occurrence not to be bound
+by the constructor handler. `childPop` supplies the pop when the child leaves
+a prefix of child-local entries above the generated occurrence. For a direct
+match `directPattern` also discharges the handler and pattern checks: the
+branch and the stored argument are in disjoint subtrees. It permits any
+lexically sized saved environment and does not compare their ranks.
+
+`secondByFormation` reproves `Environment.Projection.second` using inspection,
+direct pattern routing and inspection of the selected Boolean. No concrete
+step counts or route proofs for unused terms are needed. The open question
+is how to obtain suitable child routes and return histories for arbitrary
+captured results from ranking. Locality here is a sufficient property of
+new history entries, not a restriction on source admission.
+
+### Rank-indexed returns
+
+`RankLocal t ranks child fresh level` checks only entries in the newly
+returned history prefix whose binder has rank `level`. Their binders must
+lie inside the child. All other ranks, higher or lower, are irrelevant to
+this pop: the same binder would have the same rank. `sourceFieldAt` uses
+the generated slot's level. `directPatternAt` also checks the pattern
+binder's level. Assigning both the stored field rank needs one certificate;
+the two levels need not agree. Constant ranks recover the old locality rule.
+
+`RankLocal.arrow` clears nonlocal entries bounded by the domain rank of a
+protected function. `RankLocal.of_guards` also clears local-zone binders whose
+occurrences cross a strictly higher lexical threshold. These are sufficient
+conditions, not a dynamic monotonicity claim about arbitrary histories.
+
+`Capture` checks `let x = fun b => b in match Box x with Box f => f true`.
+The field and pattern ranks are 1, the identity parameter's rank is 0. At
+step 27 the returned entry for b is outside the stored expression x, above
+both pending entries. `weaker` proves all-locality fails; `routed` derives
+the pattern route for arbitrary tape suffixes and older histories. `actual`
+checks the step-13, 27 and 35 states. No source admission rule changed.
+The general obligation is to derive the returned prefix shape and control
+same-rank nonlocal entries from source semantics, not to order all tape roots.
+
+### Remaining phases
+
+**Phase II** studies semantic correctness for
+finite constructor results, first without recursive definitions, then for
+terminating recursive executions. **Phase III** designs the interface calculus
+for symbolic types, data slots, imports and sharing certificates. **Phase IV**
+addresses modular inference and linking. Separate compilation remains a design
+constraint throughout. The following are technical obligations, not phase order:
+
+1. **Rank constraint projection (proved).** Eliminate internal ranks exactly. For example,
+    $a>x$, $x\ge y$, $y>b$, $y\ge c$ project to $a\ge b+2$ and $a\ge c+1$.
+    Retain bounds against zero and reject inconsistent internal cycles even if
+    no public variable reaches them.
+2. **Modular rank inference.** Prove that using a fresh scheme is equivalent to
+    checking a fresh copy of a simply typed body, including its imports.
+3. **Opaque implementation sharing.** Justify linking compatible instances to
+    one physical graph without reopening it.
+4. **Affine composition.** Relate root runs before and after inlining a closed
+    affine definition, accounting for label renaming, then use `Simulated.readsBack`.
+5. **Top-level polymorphism.** Extend schemes to symbolic type parameters and
+    prove instantiation respects equality of entire ranked types.
+6. **Algebraic data and recursion.** Investigate monomorphic recursive groups and
+    the conjecture that a closed, rank-safe program evaluating to a finite first-order
+    constructor value reads back correctly after Scott translation. Relate a pointer
+    machine with primitive constructors and cases to the translation, especially
+    the LIFO obligation for temporary branch and field exits under weak storage bounds.

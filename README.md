@@ -53,7 +53,26 @@ if such a ranking exists. For a fixed finite typing derivation one can draw an e
 the left to the right of each inequality. A strict edge inside a strongly connected
 component makes a ranking impossible. Otherwise collapse the components and assign each
 one the maximum number of strict edges on a path starting there. This gives a ranking.
-This graph algorithm is not part of the Lean development.
+Lean solves the same constraints by bounded relaxation, without computing components.
+
+**Automatic inference.** [Formalization/RankInference.lean](Formalization/RankInference.lean)
+provides `inferRanks : Term → Option (Term × Ty)`. It keeps the simple binder types,
+indices and paths, but ignores existing ranks. `inferRanks_sound` proves that the returned
+term has the same `unrank` projection and is `RankSafe` at the returned type.
+`inferRanks_iff` proves that success is equivalent to `AdmitsRanking`; by
+`inferRanks_none_iff`, failure rules out every decoration of those simple annotations.
+It does not rule out correct readback by other means.
+
+[Formalization/RankTypes.lean](Formalization/RankTypes.lean) assigns a node to each
+type occurrence. Variables reuse their binder's nodes. Application equates the domain
+and argument recursively with weak edges in both directions. A local variable use adds
+a weak edge for each argument boundary crossed since its binder.
+[Formalization/RankSolver.lean](Formalization/RankSolver.lean) starts all ranks at zero
+and raises the source of a violated edge just enough to satisfy it. With $s$ strict
+edges, any solution can be compressed to ranks at most $s$ by counting strict edge
+targets below each rank. Each update stays below that compressed solution. Thus a
+required rank above $s$, or more than $s$ updates per source, is impossible in a
+solvable graph. The solver allows $s$ times the total edge count in updates.
 
 **Certificates in Lean.** In [Formalization/LSL.lean](Formalization/LSL.lean), `Ty.base n`
 has rank $n$, and `Ty.arrow A B extra` has rank
@@ -460,9 +479,46 @@ therefore transfers readback to the original term.
 
 ## 6. Scope and limitations
 
-* **Rank inference and data.** The proof assumes existence of a ranking, not a particular
-  algorithm for finding it. The source-level rules for algebraic data and their Scott
-  translation in [notes.md](notes.md) are research proposals, not part of the theorem.
+* **Rank inference and data.** Inference decides rankability for fixed simple annotations
+  on closed lambda terms. [Formalization/Source.lean](Formalization/Source.lean) gives a
+  separate declarative calculus for rank-1 groups, recursive data and pattern matching.
+  [Formalization/SourceExamples.lean](Formalization/SourceExamples.lean) checks example
+  instances. [SourceEval](Formalization/SourceEval.lean) and
+  [SourceScott](Formalization/SourceScott.lean) give independent source evaluation
+  and Scott compilation. [SourceNat](Formalization/SourceNat.lean) proves initial
+  readback for all unary numerals under arbitrarily many predecessor/successor
+  pairs. [SourceSharing](Formalization/SourceSharing.lean) proves readback for
+  arbitrary mixtures of successors and shared inspections that return their
+  scrutinee in both branches. [SourceScottExamples](Formalization/SourceScottExamples.lean) checks both
+  projections through a shared Boolean box factory. [ScottSound](Formalization/ScottSound.lean)
+  proves pointer readback for any term reducing to an encoded finite constructor
+  tree, and token readback given ordered returns. [ExitOrder](Formalization/ExitOrder.lean)
+  proves that exit-order failures require distinct live uses of one binder.
+  [ScottOrder](Formalization/ScottOrder.lean) characterizes these failures before
+  sharing and excludes the generated constructor binders. [SpineOrder](Formalization/SpineOrder.lean)
+  excludes global binders without typing. [SourceOrder](Formalization/SourceOrder.lean)
+  allows equal ranks when saved occurrences cannot lead to a rival use.
+  [QueryPrefix](Formalization/QueryPrefix.lean) proves ordered returns for the
+  closed repeated-box projection that defeats strict descent.
+  [WeakRanks](Formalization/WeakRanks.lean) refutes weak tape descent for every
+  source ranking of a closed Boolean program with correct graph readback.
+  [Control](Formalization/Control.lean) isolates suspended tape and history
+  during that selection and composes reversible selectors with branch routes.
+  [Environment](Formalization/Environment.lean) generalizes dispatch to any
+  constructor count and arity, with explicit captured-variable and field requests.
+  [Formation](Formalization/Formation.lean) derives constructor inspection and
+  indexed field requests from stored argument routes, and composes them with
+  pattern elimination for child-local results.
+  [RankReturn](Formalization/RankReturn.lean) weakens locality to the ranks
+  being popped and verifies an admitted nonlocal return through a boxed function.
+  [Callback](Formalization/Callback.lean) proves that even the tie-aware exclusion
+  can fail in a single ordered, admitted execution.
+  [Excursion](Formalization/Excursion.lean) allows temporary disagreement and
+  proves a local restoration rule for the callback with arbitrary suspended data.
+  [BoxRoute](Formalization/BoxRoute.lean) composes field routes through Scott
+  boxes and direct projections, protecting binders outside the routed subterm.
+  General source soundness,
+  recursive compilation and source rank inference remain open. See [notes.md](notes.md#4-phase-i-a-declarative-source-calculus).
 * **Sharing graphs.** The development has terms with sharing paths in place of graphs, and
   no model of graph rewriting. The theorem concerns the context semantics of the initial
   graph. The correspondence between terms with paths and graphs, and the preservation of the

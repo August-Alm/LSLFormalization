@@ -723,8 +723,34 @@ theorem agree_of_live {t : Term} {s s' : PState} (ha : Agree t s) (hh : s'.hist 
   rw [hh, hl]
   exact ha b
 
-/-- A step from a clear state keeps the history in agreement, and is not out of order. -/
-theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
+def Compatible (t : Term) (b o : Addr) (T : List Item) : Prop :=
+  ∀ e ∈ Exit.trees (tapeExits T), binderOf t e.occ = some b → e.occ = o
+
+def PState.Separated (t : Term) (s : PState) : Prop :=
+  match s.pos with
+  | .down a =>
+    match t.sub a, s.tape with
+    | some (.var _ _), T => ∀ b, binderOf t a = some b → Compatible t b a T
+    | some (.lam _ _), .p e :: T => binderOf t e.occ = some a → Compatible t a e.occ T
+    | _, _ => True
+  | .up _ => True
+
+private theorem compatible_swap {t : Term} {b o : Addr} {T : List Item}
+    (hc : Compatible t b o T) (tail : List Addr) :
+    boundBy t b ((Exit.trees (tapeExits T)).map Exit.occ) ++ o :: tail =
+      o :: (boundBy t b ((Exit.trees (tapeExits T)).map Exit.occ) ++ tail) := by
+  unfold Compatible at hc
+  generalize Exit.trees (tapeExits T) = es at hc ⊢
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    rw [List.map_cons]
+    have rest := ih (fun x hx => hc x (List.mem_cons_of_mem _ hx))
+    by_cases hit : binderOf t e.occ = some b
+    · rw [boundBy_cons_of hit, hc e (by simp) hit, List.cons_append, List.cons_append, rest]
+    · rw [boundBy_cons_ne hit]; exact rest
+
+theorem separated_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Separated t) :
     pstep t s ≠ .parted ∧ ∀ s', pstep t s = .next s' → Agree t s' := by
   obtain ⟨pos, tape, log, hist⟩ := s
   cases pos with
@@ -738,10 +764,9 @@ theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
         | inl k => simp [pstep, hsub, hb]
         | inr b =>
           have hbo : binderOf t a = some b := by simp [binderOf, hsub, hb]
-          have hfree : Free t b tape := by
-            simp only [PState.Clear, hsub] at hc
+          have hfree : Compatible t b a tape := by
+            simp only [PState.Separated, hsub] at hc
             exact hc b hbo
-          have hE := boundBy_free hfree
           refine ⟨by simp [pstep, hsub, hb], fun s' hs' => ?_⟩
           simp only [pstep, hsub, hb, PResult.next.injEq] at hs'
           subst hs'
@@ -756,8 +781,7 @@ theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
           simp only [Exit.occ]
           by_cases hbb : b' = b
           · subst hbb
-            rw [boundBy_cons_of hbo, boundBy_cons_of hbo, key, hE]
-            rfl
+            rw [boundBy_cons_of hbo, boundBy_cons_of hbo, key, compatible_swap hfree]
           · have hne : binderOf t a ≠ some b' := by
               rw [hbo]
               exact fun e => hbb (Option.some.inj e).symm
@@ -774,11 +798,12 @@ theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
             exact agree_of_live ha rfl (by simp [PState.live, tapeExits])
           | p e =>
             by_cases hbe : binderOf t e.occ = some a
-            · have hfree : Free t a T := by simpa [PState.Clear, hsub] using hc
-              have hE := boundBy_free hfree
+            · have hfree : Compatible t a e.occ T := by
+                simp only [PState.Separated, hsub] at hc
+                exact hc hbe
               have hlive := ha a
-              rw [live_tape, List.map_append, List.map_cons, boundBy_append, hE,
-                boundBy_cons_of hbe, List.nil_append] at hlive
+              rw [live_tape, List.map_append, List.map_cons, boundBy_append,
+                boundBy_cons_of hbe, compatible_swap hfree] at hlive
               obtain ⟨H', hp, hX, hother⟩ := popNewest_of_boundBy t a hist _ _ hlive
               refine ⟨by simp [pstep, hsub, hbe, hp], fun s' hs' => ?_⟩
               simp only [pstep, hsub, hbe, hp, ite_true, PResult.next.injEq] at hs'
@@ -790,8 +815,7 @@ theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
               rw [hl, List.map_append, boundBy_append]
               by_cases hbb : b' = a
               · subst hbb
-                rw [hE, hX]
-                rfl
+                exact hX
               · have hne : binderOf t e.occ ≠ some b' := by
                   rw [hbe]
                   exact fun e => hbb (Option.some.inj e).symm
@@ -838,6 +862,17 @@ theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
           simp only [pstep, PResult.next.injEq] at hs'
           subst hs'
           exact agree_of_live ha rfl (by rw [live_tape, live_log])
+
+theorem separated_of_clear {t : Term} {s : PState} (hc : s.Clear t) : s.Separated t := by
+  unfold PState.Clear at hc
+  unfold PState.Separated
+  split <;> simp_all only
+  split <;> simp_all [Compatible, Free]
+  all_goals grind
+
+theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
+    pstep t s ≠ .parted ∧ ∀ s', pstep t s = .next s' → Agree t s' :=
+  separated_step ha (separated_of_clear hc)
 
 theorem agree_reach {t : Term} {s s' : PState} (hr : PReach t s s') :
     Agree t s → (∀ u, PReach t s u → u.Clear t) → Agree t s' := by

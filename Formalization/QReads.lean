@@ -10,7 +10,9 @@ along a beta step with the simulation of `BetaStep.lean`:
   reduct can stand for the same exit of the term;
 * for a smaller number of lambdas the machine must stop with an empty tape, because that is
   the only way of stopping that the simulation carries over;
-* the head variable has a type with at least as many arguments as the head is applied to.
+* in the ranked specialization `QReads = QueryReads true`, the head variable has
+  a type with at least as many arguments as the head is applied to. `QueryReads false`
+  omits that evidence for untyped targets, without changing any machine transition.
 
 `qreads_steps`: what a reduct reads back as, the term reads back as.
 -/
@@ -43,19 +45,21 @@ theorem QR.starved {t : Term} {s s' : QState} (h : QR t s s') (hs : Starved t s'
 
 /-- `QReads t anc U u`: the point with tape `U` of `t`, inside the points `anc` (innermost
 first), reads back as `u` with the pointer machine. -/
-inductive QReads (t : Term) : List Frame → List Item → Tm → Prop
-  | node {anc : List Frame} {U V : List Item} {n l m x : Nat} {e : Exit} {A : Ty}
+inductive QueryReads (typed : Bool) (t : Term) : List Frame → List Item → Tm → Prop
+  | node {anc : List Frame} {U V : List Item} {n l m x : Nat} {e : Exit}
       {args : List Tm} :
       QOut t ⟨.down [], U ++ List.replicate n .q, []⟩
         (V ++ List.replicate l .q ++ .p e :: List.replicate m .q) →
       (∀ k, k < n → QStarved t ⟨.down [], U ++ List.replicate k .q, []⟩) →
       dropQ (V.map Item.side).reverse = (0, (V.map Item.side).reverse) →
       resolve (⟨U.map Item.side, n⟩ :: anc) (V.map Item.side) l = some x →
-      varTy t e.occ = some A → m ≤ A.arity →
+      (typed = true → ∃ A, varTy t e.occ = some A ∧ m ≤ A.arity) →
       args.length = m →
       (∀ (i : Nat) (a : Tm), args[i]? = some a →
-        QReads t (⟨U.map Item.side, n⟩ :: anc) (childTape V l e i) a) →
-      QReads t anc U (Tm.lams n (Tm.apps (.var x) args))
+        QueryReads typed t (⟨U.map Item.side, n⟩ :: anc) (childTape V l e i) a) →
+      QueryReads typed t anc U (Tm.lams n (Tm.apps (.var x) args))
+
+abbrev QReads := QueryReads true
 
 theorem childTape_sides (V : List Item) (l : Nat) (e : Exit) (i : Nat) :
     (childTape V l e i).map Item.side = childAddr (V.map Item.side) l i := by
@@ -122,11 +126,11 @@ theorem exitSim_varTy (h : Redex t r A M N t') {e' e : Exit} (he : ExitSim t t' 
 
 /-- What a point of the reduct reads back as, the point of `t` with the tape that it stands
 for reads back as. -/
-theorem qreads_beta (h : Redex t r A M N t') {anc : List Frame} {U' : List Item} {u : Tm}
-    (hq : QReads t' anc U' u) :
-    ∀ U : List Item, List.Forall₂ (ItemSim t t' r M N) U' U → QReads t anc U u := by
+theorem qreads_beta {typed} (h : Redex t r A M N t') {anc : List Frame} {U' : List Item} {u : Tm}
+  (hq : QueryReads typed t' anc U' u) :
+  ∀ U : List Item, List.Forall₂ (ItemSim t t' r M N) U' U → QueryReads typed t anc U u := by
   induction hq with
-  | @node anc U' V' n l m x e' B args hout hmin hV hres hvt har hlen _ ih =>
+  | @node anc U' V' n l m x e' args hout hmin hV hres arity hlen _ ih =>
     intro U hU
     obtain ⟨S, hS, hrel⟩ := beta_out h (fa2_append hU (itemSim_qs n)) hout
     obtain ⟨W, X, rfl, hW, hX⟩ := fa2_split hrel
@@ -139,10 +143,12 @@ theorem qreads_beta (h : Redex t r A M N t') {anc : List Frame} {U' : List Item}
         obtain rfl := itemSim_qs_eq hX'
         have hsU := sides_eq hU
         have hsV := sides_eq hVV
-        refine QReads.node hS
+        refine QueryReads.node hS
           (fun k hk => beta_starved h (fa2_append hU (itemSim_qs k)) (hmin k hk))
           (by rw [← hsV]; exact hV) (by rw [← hsU, ← hsV]; exact hres)
-          (exitSim_varTy h he hvt) har hlen fun i a hi => ?_
+          (fun check => by
+            obtain ⟨B, hvt, har⟩ := arity check
+            exact ⟨B, exitSim_varTy h he hvt, har⟩) hlen fun i a hi => ?_
         rw [← hsU]
         exact ih i a hi _ (fa2_append (fa2_append hVV (itemSim_qs l))
           (.cons (.p he) (fa2_append (itemSim_qs i) (.cons (.p .dummy) .nil))))
@@ -175,8 +181,8 @@ theorem redex_of_step {t t' : Term} (h : Step t t') : ∃ r A M N, Redex t r A M
     · simp [contractAt, hcon]
 
 /-- What a reduct reads back as, the term reads back as. -/
-theorem qreads_steps {t v : Term} (hs : Steps t v) {u : Tm} (hq : QReads v [] [] u) :
-    QReads t [] [] u := by
+theorem qreads_steps {typed} {t v : Term} (hs : Steps t v) {u : Tm} (hq : QueryReads typed v [] [] u) :
+  QueryReads typed t [] [] u := by
   induction hs with
   | refl => exact hq
   | tail _ hst ih =>

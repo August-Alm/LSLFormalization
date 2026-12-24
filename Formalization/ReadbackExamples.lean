@@ -1,7 +1,7 @@
 import Formalization.Preservation
 import Formalization.Keep
 import Formalization.PointerReadback
-import Formalization.Ranking
+import Formalization.RankInference
 
 /-!
 # Readback: examples
@@ -67,6 +67,8 @@ example : AdmitsRanking rankedCapture.unrank := by
   let result := infer false [] rankedCapture
   exact ⟨rankedCapture, result.get (by decide), rfl, infer_sound _ _ _ _ rfl⟩
 
+#guard (inferRanks rankedCapture.unrank).map Prod.fst == some rankedCapture
+
 #guard agrees rankedCapture
 
 /-- The increment belongs to the arrow, and application compares the entire domain. -/
@@ -102,6 +104,13 @@ def ky : Term := .lam (.arr o1 .o) (.app (v 0) (.lam .o (.app (v 1) (.lam .o (v 
 #guard (infer false [] ky).isSome
 #guard rb (share ky) == some (erase ky)
 #guard rb (share kx) == some (erase ky)
+
+#guard [rankedCapture.unrank, ky, twoTwo, square].all fun term =>
+  match inferRanks term with
+  | some (ranked, ty) => ranked.unrank == term.unrank && infer false [] ranked == some ty
+  | none => false
+
+#guard [kx, forbidden, selfApplication, v 0].all fun term => (inferRanks term).isNone
 
 /-! ## Keeping erased arguments -/
 
