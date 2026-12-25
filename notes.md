@@ -1300,6 +1300,63 @@ driver has one use of `g`. The two branch-specific uses of `g` in
 `Callback.program`, combined with different box arguments, remain outside
 this induction. Neither family adds surface-language restrictions.
 
+### Reserving competing callback occurrences
+
+`Calls.Reservation` allows an arbitrary nonempty sequence of branch choices:
+
+```text
+let f g b = if b then g true else g false
+f (fun x -> f (fun y -> y) false) true
+```
+
+`rivals` proves the two occurrences are distinct but have the same binder.
+`pending flags last` starts at the real two-question root query and reaches
+the deepest callback with exactly `ticket last :: flags.reverse.map ticket`
+on that binder. Popping the selected use leaves the entire older sequence,
+including identical or opposite choices. This is a reachability result,
+not a premise about a hypothetical caller history.
+
+`reserve` composes a successful entry, an inner pass preserving the ordered
+active prefix up to per-binder equality, and the reversed entry. It allows
+the older history and tape to change. `enter` derives the prefix (selected
+use, selector head) for any caller site and correctly sized log. `fetch`
+serves the innermost identity callback. Only the unique Boolean result head
+crosses the suspended prefix in `suspend`; rival uses are never exchanged.
+The local transition counts do not depend on nesting depth. `route` inducts
+over all earlier choices, and `admitted`, `compiled`, `evaluates`, `readback`
+and `correct` establish the ranked source result: the final flag wins.
+
+### Forwarding fields through reserved callbacks
+
+`Formalization/Forwarding.lean` returns to the three-argument driver of
+`Callback.program`. Each branch unboxes the data and invokes its own use of
+the same callback binder. Each intermediate callback puts its argument in
+the next box. The last callback returns its argument. For any nonempty list
+of choices and either Boolean input, `correct` proves that the input survives.
+`original` and `originalCorrect` specialize this induction to the previous
+graph and source program without their execution certificates.
+
+`Reservation.reserveFrom` reverses a path from one active prefix to another.
+In `transport`, the parameter request consumes the callback reservation and
+reaches the physical field with a different prefix. `clear` proves that no
+entry in this new prefix targets the callback binder. `aligned` moves it past
+the enclosing reservation using that exclusion and uniqueness of the two
+constructor heads. No two rival callback uses are swapped. `Supplies` makes
+this condition explicit, and `route` inducts over the choices for arbitrary
+payload code and tapes given a supplier. `liftLeaf` derives the supplier from
+a nullary observation. These are proof obligations, not new source checks.
+
+The key open step is to derive a supplier for each delayed argument or field
+from general ranked evaluation. An arbitrary closure need not leave a prefix
+clear of every caller binder. Its environment must identify which occurrence
+is needed next and justify that occurrence's availability, including when a
+computed function is applied in a different environment. The fixed driver's
+address calculation is not a proof of this from ranks. General finite trees
+also require observation of each child with its inherited log and history.
+Alternatively `ScottSound.correct_of_ordered` suffices given beta adequacy
+and all-query ordering. Neither route proves physical rewrite preservation
+or strategy progress; the Scott compiler also still rejects `recur`.
+
 ### Remaining phases
 
 **Phase II** studies semantic correctness for

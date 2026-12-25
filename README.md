@@ -521,6 +521,10 @@ therefore transfers readback to the original term.
   inspecting the same box any positive number of times.
   [Reentry](Formalization/Reentry.lean) proves readback for arbitrarily nested
   callbacks reentering one shared driver and selecting a callback parameter.
+  [Forwarding](Formalization/Forwarding.lean) proves captured field transport
+  through arbitrarily nested branch-selected callbacks, including `Callback.program`.
+  [Reservation](Formalization/Reservation.lean) proves exact pending callback
+  stacks and shared readback when each call selects one of two rival uses.
   [EvalPrefix](Formalization/EvalPrefix.lean) derives binder-stack crossings
   from lazy source evaluation, including repeated captured inspections.
   [EvalReadback](Formalization/EvalReadback.lean) proves shared graph readback

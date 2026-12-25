@@ -94,10 +94,11 @@ private theorem complete {t first last tape hist} (path : PReach t first last)
 
 open Environment Environment.Formation
 
-theorem leaf {t count tag} (valid : tag < count) (routes : Observes t [] count tag 0) :
+theorem leafOfPass {t count tag occ} (valid : tag < count)
+    (forward : Pass t [] (inspect tag (count - (tag + 1)) ⟨[], [], []⟩)
+      (answer tag 0 ⟨occ, []⟩ (mark occ ⟨[], [], []⟩))) :
     ReadsBack (share t) (Tm.lams count (Tm.apps (.var (count - 1 - tag)) [])) := by
-  obtain ⟨occ, _, paths⟩ := routes
-  obtain ⟨hist, path, _⟩ := (paths ⟨[], [], []⟩ rfl).1
+  obtain ⟨hist, path, _⟩ := forward
   have rep (first second : Nat) : List.replicate first Item.q ++ List.replicate second .q =
       List.replicate (first + second) .q := by
     induction first with
@@ -117,6 +118,11 @@ theorem leaf {t count tag} (valid : tag < count) (routes : Observes t [] count t
     simpa [atPos, ask, PState.abs, stacksOf, Item.side, List.map_replicate] using run
   exact Reads.node (n := count) (l := tag) (V := []) (m := 0) (args := []) sem (minimal sem)
     (parse_addr (V := []) (l := tag) (m := 0) rfl) (by simp [resolve, valid]) rfl (by simp)
+
+theorem leaf {t count tag} (valid : tag < count) (routes : Observes t [] count tag 0) :
+    ReadsBack (share t) (Tm.lams count (Tm.apps (.var (count - 1 - tag)) [])) := by
+  obtain ⟨occ, _, paths⟩ := routes
+  exact leafOfPass valid (paths ⟨[], [], []⟩ rfl).1
 
 theorem readback {decls library main fuel family tag budget term}
     (covered : Covered library fuel (.delay none main []))
