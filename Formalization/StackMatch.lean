@@ -108,27 +108,41 @@ theorem exposedPatterns {front} (node : term.sub root = some (lambdas types.leng
     | zero => simp at entry; subst ty; exact first
     | succ index => exact bindings index ty entry
 
-variable {mode : Bool}
+variable {mode : Bool} {ports : Nat}
 
-def FieldEntry (table : Table) (ctx : Context) := TapeData.Entry (guards table ctx) (rank table)
-  (fun field code decoration => Interp table true (restrict table field ctx) code field decoration)
+theorem OpenAt.spine (scope : OpenAt ports ctx root) (count : Nat) : OpenAt ports ctx (fnAt root count) := by
+  induction count with | zero => exact scope | succ _ ih => exact ih
+
+theorem OpenAt.pattern (scope : OpenAt ports ctx root) (fields : List Ranked) :
+    OpenAt ports (branchContext table ty fields ctx) (bodyAt fields.length root) := by
+  intro key lt
+  have under (count : Nat) (addr : Addr) (idx : Nat) :
+      binder (bodyAt count addr) (count + idx) = binder addr idx := by
+    induction count generalizing addr idx with
+    | zero => simp [bodyAt]
+    | succ count ih => rw [bodyAt, Nat.succ_add, ← Nat.add_succ, ih]; rfl
+  simp only [branchContext, List.length_append, List.length_map, List.length_reverse, restrict, Nat.add_assoc]
+  rw [under]; exact scope key lt
+
+def FieldEntry (table : Table) (ctx : Context) (ports : Nat := 0) := TapeData.Entry (portGuards table ctx ports) (rank table)
+  (fun field code decoration => Interp table true (restrict table field ctx) code field decoration ports)
 
 theorem Model.con (found : table[slot]? = some layout) (row : layout.fields[tag]? = some types)
-    (stored : Stored table layout) (parts : PairwiseOn (FieldEntry table ctx) types args) :
-    Model table mode ctx (args.foldl Term.app (constructor layout.fields.length tag args.length)) (.data slot) := by
+    (stored : Stored table layout) (parts : PairwiseOn (FieldEntry table ctx ports) types args) :
+    Model table mode ctx (args.foldl Term.app (constructor layout.fields.length tag args.length)) (.data slot) ports := by
   have valid := (List.getElem?_eq_some_iff.mp row).choose
-  obtain ⟨child, ok⟩ := constructor_body_guard (guards table ctx) layout.fields.length tag args.length valid
+  obtain ⟨child, ok⟩ := constructor_body_guard (portGuards table ctx ports) layout.fields.length tag args.length valid
   let zeros := fun num => List.replicate num 0
-  have guardCtor : Guarded (guards table ctx) (constructor layout.fields.length tag args.length)
+  have guardCtor : Guarded (portGuards table ctx ports) (constructor layout.fields.length tag args.length)
       (wrap (zeros args.length) (wrap (zeros layout.fields.length) child)) := by
-    have wrapped := wrapGuard (levels := zeros args.length) (base := guards table ctx)
+    have wrapped := wrapGuard (levels := zeros args.length) (base := portGuards table ctx ports)
       (wrapGuard (levels := zeros layout.fields.length) (child := child)
         (body := Formation.inner layout.fields.length tag args.length) (by simpa [zeros, Formation.inner, Formation.args] using ok))
     simpa [constructor, Formation.inner, Formation.args, zeros] using wrapped
   unfold FieldEntry at parts
   obtain ⟨len, decoration, guarded, positions⟩ := bundle parts guardCtor
   refine ⟨decoration, guarded, ?_⟩
-  intro term mark focus addr log input node placed _ context
+  intro term mark focus addr log input node placed _ scope context
   obtain ⟨start, fields⟩ := positions term mark addr node placed
   obtain ⟨inner, slots⟩ := wrapAt start
   simp only [zeros, List.length_replicate] at inner
@@ -143,36 +157,38 @@ theorem Model.con (found : table[slot]? = some layout) (row : layout.fields[tag]
   intro index field entry ticket other change
   obtain ⟨_, _, sub, atField, model⟩ := fields index field entry
   exact (shiftRank (form.bound entry)).mpr (model focus _ _ other sub atField (by simp)
+    ((scope.limit field).spine _)
     (((context.limit field (.inr change)).spine _).arg ticket))
 
-def BranchEntry (table : Table) (ctx : Context) (ty : Ranked) :=
-  TapeData.Entry (guards table ctx) (fun _ => rank table ty) (fun fields code decoration =>
+def BranchEntry (table : Table) (ctx : Context) (ty : Ranked) (ports : Nat := 0) :=
+  TapeData.Entry (portGuards table ctx ports) (fun _ => rank table ty) (fun fields code decoration =>
     ∃ body child, code = lambdas fields.length body ∧ decoration = wrap (fields.map (rank table)) child ∧
-      Interp table true (branchContext table ty fields ctx) body ty child)
+      Interp table true (branchContext table ty fields ctx) body ty child ports)
 
-theorem branchEntry (model : Model table true (branchContext table ty types ctx) body ty) :
-    BranchEntry table ctx ty types (lambdas types.length body) := by
+theorem branchEntry (model : Model table true (branchContext table ty types ctx) body ty ports) :
+  BranchEntry table ctx ty ports types (lambdas types.length body) := by
   obtain ⟨child, guarded, interp⟩ := model
   refine ⟨wrap (types.map (rank table)) child, ?_, body, child, rfl, rfl, interp⟩
-  rw [← guards_restrict]
-  have ok := wrapGuard (levels := types.map (rank table)) (base := guards table (restrict table ty ctx))
-    (body := body) (child := child) (by simpa [branchContext, guards, List.map_reverse, Function.comp_def] using guarded)
+  rw [← portLimit]
+  have ok := wrapGuard (levels := types.map (rank table)) (base := portGuards table (restrict table ty ctx) ports)
+    (body := body) (child := child) (by cases ports <;>
+      simpa [portGuards, branchContext, guards, List.map_reverse, Function.comp_def] using guarded)
   simpa using ok
 
 theorem Model.choose (found : table[slot]? = some layout) (stored : Stored table layout)
-    (scrut : Model table mode ctx test (.data slot))
-    (parts : PairwiseOn (BranchEntry table ctx ty) layout.fields arms)
-    (le : rank table ty ≤ rank table (.data slot)) : Model table mode ctx (arms.foldl Term.app test) ty := by
+    (scrut : Model table mode ctx test (.data slot) ports)
+    (parts : PairwiseOn (BranchEntry table ctx ty ports) layout.fields arms)
+    (le : rank table ty ≤ rank table (.data slot)) : Model table mode ctx (arms.foldl Term.app test) ty ports := by
   obtain ⟨selector, guardTest, interpret⟩ := scrut
   unfold BranchEntry at parts
   obtain ⟨count, decoration, guardAll, positions⟩ := bundle parts guardTest
   refine ⟨decoration, guardAll, ?_⟩
-  intro term mark focus addr log input node placed depth context
+  intro term mark focus addr log input node placed depth scope context
   obtain ⟨marked, branches⟩ := positions term mark addr node placed
   have sub := (Environment.descend node ⟨[], [], []⟩).1
   have depthFn (num) : argDepth (fnAt addr num) = argDepth addr := by
     induction num with | zero => rfl | succ _ ih => simp [fnAt, argDepth_fn, ih]
-  have value := interpret focus _ _ input sub marked (by rw [depthFn]; exact depth) (context.spine _)
+  have value := interpret focus _ _ input sub marked (by rw [depthFn]; exact depth) (scope.spine _) (context.spine _)
   have outer := context.limit ty (output := input) (.inr (fun _ => rfl))
   cases unfoldHolds.mp value with
   | neutral head =>
@@ -188,7 +204,8 @@ theorem Model.choose (found : table[slot]? = some layout) (stored : Stored table
     apply exposedPatterns (table := table) (types := layout.fields[tag]) handlerNode (by simp [armAt, argDepth]) _ back
     · intro bindings base initial entry
       have localEnv := ((outer.spine (arms.length - 1 - tag)).arg .outside).patterns bindings
-      have result := branch focus _ _ _ (enterFields handlerNode ⟨[], [], []⟩).1 atBody (by simp) localEnv
+      have result := branch focus _ _ _ (enterFields handlerNode ⟨[], [], []⟩).1 atBody (by simp)
+        (OpenAt.pattern (root := armAt addr (arms.length - 1 - tag)) (scope.spine _) _) localEnv
       exact result.read base initial ⟨entry.run, fun why => entry.quiet
         (why.imp (fun high => Nat.lt_of_lt_of_le high le) id)⟩
     · intro index field entry
@@ -211,6 +228,7 @@ theorem Model.choose (found : table[slot]? = some layout) (stored : Stored table
       rw [same]; simp [armAt, argDepth]
     apply Holds.prepend _ (route.lowerTo le) (fun zero => False.elim (Nat.ne_of_gt (positive _) zero))
     apply branch focus _ _ _ (enterFields handlerNode ⟨[], [], []⟩).1 atBody (by simp)
+      (OpenAt.pattern (root := armAt addr later) (scope.spine _) _)
     apply ContextAt.patterns ((outer.spine later).arg form.key)
     intro index field entry
     exact pattern form path node width handlerNode entry (ranks index _ (by simp [entry]))

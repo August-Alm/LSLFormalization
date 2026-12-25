@@ -19,11 +19,11 @@ private theorem fieldParts {scope : Scope} {expressions} {go : Expr → Option T
       simp [List.mapM_cons, Option.bind_eq_some_iff] at built
       obtain ⟨_, node, _, tail, rfl⟩ := built
       obtain ⟨decoration, guarded, model⟩ := sub first node
-      rw [guards_restrict] at guarded
+      rw [portLimit] at guarded
       obtain ⟨len, parts⟩ := ih rest tail
       exact ⟨congrArg Nat.succ len, .cons ⟨decoration, guarded, model⟩ parts⟩
 
-private theorem arityEq {params signature} (first : FitsArgs table params signature types) :
+theorem arityEq {params signature} (first : FitsArgs table params signature types) :
     signature.length = types.length := by
   induction signature generalizing types with
   | nil => cases first; rfl
@@ -48,7 +48,7 @@ private theorem branchParts {scope : Scope} {expressions rows signatures params}
 
 private def offset (group : Option Nat) := group.elim 0 (· + 1)
 
-private theorem rowsSize {params signatures rows} (fits : PairwiseOn (FitsArgs table params) signatures rows) :
+theorem rowsSize {params signatures rows} (fits : PairwiseOn (FitsArgs table params) signatures rows) :
     signatures.length = rows.length := by
   induction fits with
   | nil => rfl
@@ -74,8 +74,8 @@ theorem fundamental {decls} (ok : TableOK decls table) {library fuel group param
       rw [List.drop_drop, ← Nat.add_assoc, ← target] at check
       obtain ⟨decoration, guardBody, model⟩ := ih (group := some (resolveGroup group index)) check built
       refine ⟨decoration, guardBody.weaken (guards table _), ?_⟩
-      intro term mark focus root log input node marked _ _
-      exact model focus root log input node marked (by simp) (by intro index ty zone found; simp at found)
+      intro term mark focus root log input node marked _ _ _
+      exact model focus root log input node marked (by simp) (by simp [OpenAt]) (by intro index ty zone found; simp at found)
     | recur => cases built
     | lam _ body =>
       simp [Option.bind_eq_some_iff] at built
@@ -121,7 +121,7 @@ theorem checked {decls library expr fuel term} (ok : TableOK decls table)
   obtain ⟨decoration, guarded, model⟩ := fundamental (library := library) (group := none) ok checked built
   refine ⟨Recursive.guardedClosed guarded, ?_⟩
   exact orderedOfHolds (mark := decoration) (table := table) (ty := ty) (fun focus =>
-    model focus [] [] [] rfl rfl (fun _ => rfl) (by intro index ty zone found; simp at found))
+    model focus [] [] [] rfl rfl (fun _ => rfl) (by simp [OpenAt]) (by intro index ty zone found; simp at found))
 
 theorem admittedOrdered {decls library expr fuel term result} (admitted : Admits decls library expr result)
     (built : compile decls library fuel none expr = some term) : OrderedReturns (share term) := by

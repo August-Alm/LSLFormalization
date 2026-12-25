@@ -52,6 +52,7 @@ theorem Entry.follow (entry : Entry focus level front root log input output) {fi
   exact ⟨pair.1.same.trans pair.2.same, fun _ => (pair.1.all _).join (pair.2.all _)⟩
 
 inductive Head (focus : Focus term mark) (level : Nat) (root : Addr) (log : List Exit) (input : Stack) : Prop where
+  | stop : (∀ tail, Predicts focus (down root log tail) input [] []) → Head focus level root log input
   | neutral {base : List Item} {ticket : Exit} {arity : Nat} {output : Stack} :
       Path focus level (down root log) (up [] [] ((base ++ [.p ticket]) ++ qs arity)) input output →
       (∀ index, index < arity → Plan focus (Request (base ++ [.p ticket]) index) output) →
@@ -116,7 +117,10 @@ theorem Holds.prepend (value : Holds focus table ty addr env output)
     (top : Top focus root log addr env input output) : Holds focus table ty root log input := by
   apply unfoldHolds.mpr
   cases unfoldHolds.mp value with
-  | neutral head => cases head with | neutral route children => exact .neutral (.neutral (path.join route) children)
+  | neutral head =>
+    cases head with
+    | neutral route children => exact .neutral (.neutral (path.join route) children)
+    | stop halt => exact .neutral (.stop (fun tail => (path.run.extend tail).predict (halt tail)))
   | fn node domain route global read result =>
     refine .fn node domain (path.join route) ?_ read result
     intro zero
@@ -124,6 +128,25 @@ theorem Holds.prepend (value : Holds focus table ty addr env output)
     obtain ⟨start, left⟩ := top depth
     exact ⟨start, left.same.trans right.same, fun _ => (left.all _).join (right.all _)⟩
   | con form route fields => exact .con form (path.join route) fields
+
+theorem freePort {index key} (node : term.sub root = some (.var index []))
+    (free : binder root index = .inl key) : Holds focus table ty root log input := by
+  apply unfoldHolds.mpr
+  apply ValueAt.neutral
+  apply Head.stop
+  intro tail
+  rintro ⟨pos, items, saved, hist⟩ eq _ final run
+  simp [PState.forget, down] at eq
+  obtain ⟨rfl, rfl, rfl⟩ := eq
+  cases run with
+  | head move => simp [pstep, node, free] at move
+  | refl =>
+    refine ⟨?_, by simp [pstep, node, free]⟩
+    intro expected actual conflict
+    obtain ⟨_, _, lam, _⟩ := binderOf_mem conflict.expectedBound
+    have same : root = focus.addr := Pos.down.inj conflict.returning
+    rw [← same, node] at lam
+    cases lam
 
 theorem outsideStop {ann body tail} (node : term.sub root = some (.lam ann body)) :
     Predicts focus (down root log (.p .outside :: tail)) input [] [] := by
@@ -143,6 +166,14 @@ theorem Plan.lambda {ann body} (node : term.sub root = some (.lam ann body))
     (run : Run focus (down [] [] front) (down root log) input output)
     (child : Plan focus (front ++ [.q]) input) : Plan focus front input := by
   cases child with
+  | @stop _ count _ blocked halt =>
+    refine .stop (count := count + 1) ?_ ?_
+    · intro index lt tail quiet
+      cases index with
+      | zero => exact (run.extend (.p .outside :: tail)).predict (outsideStop node)
+      | succ index => simpa [qs, TapeData.qs, List.replicate_succ] using blocked index (by omega) tail quiet
+    · intro tail
+      simpa [qs, TapeData.qs, List.replicate_succ] using halt tail
   | @head _ base count arity ticket _ _ blocked route children =>
     refine .head (count := count + 1) ?_ ?_ children
     · intro index lt tail quiet
@@ -173,6 +204,10 @@ theorem ValueAt.read {negative} (value : ValueAt focus table negative ty root lo
   | neutral head =>
     intro front history entry
     cases head with
+    | stop halt =>
+      refine .stop (count := 0) (by intro index lt; omega) ?_
+      intro tail
+      simpa [qs, TapeData.qs, pad, down] using (entry.run.extend tail).predict (halt tail)
     | neutral route children =>
       refine .head (count := 0) (by intro index lt; omega) ?_ children
       simpa [qs, TapeData.qs] using entry.run.join route.run

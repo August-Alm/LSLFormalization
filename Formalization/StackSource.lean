@@ -8,18 +8,58 @@ variable {term : Term} {mark : Mark} {focus : Focus term mark} {table : Table} {
   {input output : Stack} {level lower : Nat} {root addr : Addr} {log env : List Exit} {ty dom cod : Ranked}
   {mode : Bool} {extra : Nat} {zone : Zone} {body fn arg : Term} {front : List Item}
 
-def Interp (table : Table) (mode : Bool) (ctx : Context) (code : Term) (ty : Ranked) (decoration : Mark) :=
+def portGuards (table : Table) (ctx : Context) (ports : Nat) : Guards :=
+  match ports with
+  | 0 => guards table ctx
+  | count + 1 => guards table ctx ++ List.replicate (count + 1) (0, Zone.glob)
+
+theorem portCons {ports : Nat} : portGuards table ((dom, zone) :: ctx) ports =
+    (rank table dom, zone) :: portGuards table ctx ports := by cases ports <;> rfl
+
+theorem portLimit {ports : Nat} : portGuards table (restrict table dom ctx) ports =
+    limit (rank table dom) (portGuards table ctx ports) := by
+  cases ports with
+  | zero => exact guards_restrict _ _ _
+  | succ => simp [portGuards, guards_restrict, limit, List.map_replicate]
+
+def OpenAt (ports : Nat) (ctx : Context) (addr : Addr) :=
+  ∀ key < ports, binder addr (ctx.length + key) = .inl key
+
+theorem OpenAt.limit {ports} (openAt : OpenAt ports ctx addr) (ty : Ranked) :
+    OpenAt ports (restrict table ty ctx) addr := by simpa [OpenAt, restrict] using openAt
+
+theorem OpenAt.underBinder {ports} (openAt : OpenAt ports ctx addr) :
+    OpenAt ports ((dom, zone) :: ctx) (.body :: addr) := by
+  intro key lt; simpa [Nat.succ_add, binder] using openAt key lt
+
+def Interp (table : Table) (mode : Bool) (ctx : Context) (code : Term) (ty : Ranked) (decoration : Mark) (ports : Nat := 0) :=
   ∀ {term : Term} {mark : Mark} (focus : Focus term mark) root log input,
     term.sub root = some code → mark.atAddr root = some decoration →
-    (mode = false → argDepth root = 0) → ContextAt focus table ctx root log input → Holds focus table ty root log input
+    (mode = false → argDepth root = 0) → OpenAt ports ctx root → ContextAt focus table ctx root log input → Holds focus table ty root log input
 
-def Model (table : Table) (mode : Bool) (ctx : Context) (code : Term) (ty : Ranked) :=
-  ∃ decoration, Guarded (guards table ctx) code decoration ∧ Interp table mode ctx code ty decoration
+def Model (table : Table) (mode : Bool) (ctx : Context) (code : Term) (ty : Ranked) (ports : Nat := 0) :=
+  ∃ decoration, Guarded (portGuards table ctx ports) code decoration ∧ Interp table mode ctx code ty decoration ports
+
+variable {ports : Nat}
+
+theorem Model.port {key : Nat} (lt : key < ports) : Model table mode ctx (.var (ctx.length + key) []) ty ports := by
+  refine ⟨.var, .var (r := 0) (zone := .glob) ?_ (by decide), ?_⟩
+  · cases ports with
+    | zero => omega
+    | succ =>
+      rw [portGuards, List.getElem?_append_right (by simp [guards])]
+      simp [guards, lt]
+  · intro term mark focus addr log input node _ _ scope _
+    exact freePort node (scope key lt)
 
 theorem Model.var {index : Nat} (found : ctx[index]? = some (ty, zone)) (visible : zone ≠ .hid) :
-    Model table mode ctx (.var index []) ty := by
-  refine ⟨.var, .var (r := rank table ty) (zone := zone) (by simp [guards, found]) visible, ?_⟩
-  intro term mark focus addr log input node _ _ context
+    Model table mode ctx (.var index []) ty ports := by
+  refine ⟨.var, .var (r := rank table ty) (zone := zone) ?_ visible, ?_⟩
+  · have lt := (List.getElem?_eq_some_iff.mp found).choose
+    cases ports with
+    | zero => simp [portGuards, guards, found]
+    | succ => rw [portGuards, List.getElem?_append_left (by simpa [guards] using lt)]; simp [guards, found]
+  intro term mark focus addr log input node _ _ _ context
   obtain ⟨_, _, _, hit, rfl, len, _, binding⟩ := context index _ _ found visible
   exact binding addr index _ node hit len input (.inr (fun _ => rfl))
 
@@ -39,17 +79,18 @@ theorem Entry.inside {ann} (entry : Entry focus level front root log input outpu
   have purePath := entry.quiet (why.imp (fun high => Nat.lt_of_lt_of_le high le) (by simp [argDepth]))
   exact ⟨purePath.same, fun history => ((purePath.all history).extend [.q]).join (enter node)⟩
 
-theorem Model.lam (value : Model table mode ((dom, zoneOf mode) :: ctx) body cod) :
-    Model table mode ctx (.lam .o body) (.arr dom cod extra) := by
+theorem Model.lam (value : Model table mode ((dom, zoneOf mode) :: ctx) body cod ports) :
+    Model table mode ctx (.lam .o body) (.arr dom cod extra) ports := by
   obtain ⟨child, guarded, model⟩ := value
+  rw [portCons] at guarded
   refine ⟨.lam (rank table dom) (zoneOf mode) child, .lam guarded, ?_⟩
-  intro term mark focus addr log input node marked depth context
+  intro term mark focus addr log input node marked depth scope context
   have domain : (mark.binding addr).1 = rank table dom := by simp [Mark.binding, marked]
   have lt : rank table dom < rank table (.arr dom cod extra) := by rw [rank]; omega
   have le : rank table cod ≤ rank table (.arr dom cod extra) := by rw [rank]; omega
   have result (bind : Bound focus table dom addr log input) :=
     model focus (.body :: addr) log input (by rw [sub_cons, node]; rfl) (by simp [Mark.atAddr, marked])
-      (by simpa [argDepth] using depth) (context.body bind (by cases mode <;> simp_all [zoneOf]))
+      (by simpa [argDepth] using depth) scope.underBinder (context.body bind (by cases mode <;> simp_all [zoneOf]))
   apply unfoldHolds.mpr
   refine .fn node domain (.pure (fun _ => .refl)) (fun zero => ⟨zero, rfl, fun _ => .refl⟩) ?_ ?_
   · intro front history entry
@@ -70,6 +111,11 @@ theorem Head.applyArgs {args : List Term} {head : Term}
       Path focus level (up (armAt root (args.length - 1 - index)) (.outside :: log)) (up [] [] base) input history →
       Plan focus base history) : Head focus lower root log input := by
   cases value with
+  | stop halt =>
+    apply Head.stop
+    intro tail
+    have spine := lift (focus := focus) (lower := level) (input := input) (TapeData.spine (log := log) node).2
+    exact (spine.run.extend tail).predict (halt _)
   | @neutral base ticket arity output route earlier =>
     refine .neutral (base := base) (ticket := ticket) (arity := arity + args.length) (output := output) ?_ ?_
     · have path := (lift (focus := focus) (lower := level) (input := input)
@@ -92,18 +138,18 @@ theorem Head.applyArgs {args : List Term} {head : Term}
     rw [show TapeData.qs (arity + offset) = qs arity ++ qs offset from TapePath.Nullary.plus _ _]
     simpa [pad, down, up, armAt, later] using path
 
-theorem Model.app (function : Model table mode ctx fn (.arr dom cod extra))
-    (argument : Model table true (restrict table dom ctx) arg dom) : Model table mode ctx (.app fn arg) cod := by
+theorem Model.app (function : Model table mode ctx fn (.arr dom cod extra) ports)
+  (argument : Model table true (restrict table dom ctx) arg dom ports) : Model table mode ctx (.app fn arg) cod ports := by
   obtain ⟨left, guardLeft, modelLeft⟩ := function
   obtain ⟨right, guardRight, modelRight⟩ := argument
-  rw [guards_restrict] at guardRight
+  rw [portLimit] at guardRight
   refine ⟨.app (rank table dom) left right, .app guardLeft guardRight, ?_⟩
-  intro term mark focus addr log input node marked depth context
+  intro term mark focus addr log input node marked depth scope context
   have value := modelLeft focus (.fn :: addr) log input (by rw [sub_cons, node]; rfl)
-    (by simp [Mark.atAddr, marked]) (by simpa [argDepth] using depth) context.fn
+    (by simp [Mark.atAddr, marked]) (by simpa [argDepth] using depth) scope context.fn
   have argumentAt (ticket other) (vary : Vary focus (rank table dom) addr input other) :=
     modelRight focus (.arg :: addr) (ticket :: log) other (by rw [sub_cons, node]; rfl)
-      (by simp [Mark.atAddr, marked]) (by simp) ((context.limit dom vary).arg ticket)
+      (by simp [Mark.atAddr, marked]) (by simp) (scope.limit dom) ((context.limit dom vary).arg ticket)
   have lt : rank table dom < rank table (.arr dom cod extra) := by rw [rank]; omega
   have le : rank table cod ≤ rank table (.arr dom cod extra) := by rw [rank]; omega
   cases unfoldHolds.mp value with

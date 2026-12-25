@@ -76,12 +76,12 @@ private theorem substErase {arg : Term} (ok : Closed 0 (erase arg)) (body : Term
     have miss : [erase arg][index - depth]? = none := List.getElem?_eq_none_iff.mpr (by simp; omega)
     simp [subst, erase, fill, lt, eq, miss]
 
-private theorem chain {first mid last} (left : Steps first mid) (right : Steps mid last) : Steps first last := by
+theorem chain {first mid last} (left : Steps first mid) (right : Steps mid last) : Steps first last := by
   induction right with
   | refl => exact left
   | tail _ step ih => exact .tail ih step
 
-private theorem congrSteps {src dst} (run : Steps src dst) (ctx : Term → Term)
+theorem congrSteps {src dst} (run : Steps src dst) (ctx : Term → Term)
     (lift : ∀ {first last}, Step first last → Step (ctx first) (ctx last)) : Steps (ctx src) (ctx dst) := by
   induction run with
   | refl => exact .refl

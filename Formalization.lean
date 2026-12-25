@@ -1,1 +1,2 @@
-import Formalization.StackOrder
+import Formalization.Frontier
+import Formalization.Completeness

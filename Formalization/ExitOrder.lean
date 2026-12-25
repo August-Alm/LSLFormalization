@@ -371,7 +371,7 @@ theorem distinct_bound_many {t b expected actual}
       exact False.elim (different (congrArg Prod.fst (second.trans first.symm)))
     | cons => simp
 
-private theorem share_erases (t : Term) (env : List (Nat × Nat)) (seen : List Nat) (next : Nat) :
+theorem share_erases (t : Term) (env : List (Nat × Nat)) (seen : List Nat) (next : Nat) :
     erase (shareAux t env seen next).1 = erase t := by
   induction t generalizing env seen next with
   | var => simp only [shareAux]; split <;> rfl

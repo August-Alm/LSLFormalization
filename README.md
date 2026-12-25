@@ -157,6 +157,195 @@ The theorem assumes successful compilation and finite observation. It does
 not prove termination, opaque linking or correctness of a graph rewrite
 strategy.
 
+## Recursive definitions
+
+The results in `LSL.Source.Unfold` use fresh finite copies of definition
+groups. They do not add a source restriction. In particular, a group can
+call itself or another member at its current type parameters. Ordinary
+imports can still instantiate older groups independently.
+
+[`tower lib frontier depth`](Formalization/Layers.lean) copies the library
+`depth` times, then appends `frontier`. Each call in a copy goes to the
+next copy. A same-group call becomes an ordinary reference forwarding the
+group's parameters. Main is unchanged. With `frontier = []`, a call beyond
+the last copy fails lookup if forced. An unused call does not block source
+evaluation.
+
+**Exact source observations.** For every admitted program,
+[`finiteObservation`](Formalization/Finite.lean) proves
+
+```lean
+Evaluates lib main value ↔ ∃ depth, Evaluates (tower lib [] depth) main value
+```
+
+Any successful depth suffices. Appending definitions preserves the same
+successful evaluation, including evaluations of captured closures and
+delayed fields. Conversely, every finite recursive observation eventually
+succeeds with *any* frontier. [`agreement`](Formalization/Layers.lean)
+gives two-way agreement at the same evaluator fuel once depth reaches
+[`budget fuel`](Formalization/Unfold.lean). This conservative bound reserves
+work for both finding a closure and running its body. It is not an instruction
+to materialize that many copies.
+
+**Shared readback.** The Scott compiler visits even unused branches. A
+missing reference can therefore block compilation after evaluation succeeds.
+[Two theorems](Formalization/Finite.lean) give actual compilation, ordered
+returns and readback of the encoded value for sufficiently large compiler fuel:
+
+* `prefixCorrect`: once evaluation succeeds with an empty frontier, any
+   acyclic frontier making that particular expansion pass checking works at
+   the same depth. Evaluation with a supplied default alone is not this test.
+* `recursiveCorrect`: if an acyclic frontier supplies all ranked exports of
+   the original library (`Covers`), every sufficiently deep expansion works
+   for each finite recursive observation. The original ranking is preserved.
+
+**Why coverage is a hypothesis.** [`noUniversalFrontier`](Formalization/Frontier.lean)
+proves a counterexample. With only a unit layout, let `loop : base = loop`
+and evaluate `let unused : base = loop in Unit`. This returns `Unit` at fuel
+two. No acyclic library can supply that base export under the same table:
+interpret base as false, unit as true and arrows as implication. Every
+acyclic export validates this interpretation. Thus requiring a closed typed
+default for every export would exclude terminating programs.
+
+This obstruction concerns the completion method. It does not show that
+recursion itself needs restricting.
+
+## Blocked target references
+
+[Blocked.lean](Formalization/Blocked.lean) works directly on terms with
+sharing paths. A free de Bruijn variable names a library port: at binder
+depth `d`, index `d + key` requests `key`. The ordinary token machine
+already distinguishes a free exit from a root answer. `Blocked.walk`
+reports `need key saved spent` at that exit, retaining the state **before**
+crossing the port. An exhausted step budget and a stuck machine are separate
+outcomes.
+
+`Blocked.link` substitutes open bodies, shifting their free indices past
+local binders. `Blocked.drive` supplies one requested key at a time at all
+its current occurrences, then resumes at the saved address. Inserted bodies
+can request the same key again. A separate link budget bounds even a chain
+of references that takes no ordinary token steps. This is a functional
+model: it rebuilds the term on each link, not an in-place graph update.
+
+* `resume` proves that the skipped steps reach exactly the saved state on
+   every later extension. `driven` proves that a successful single query
+   agrees with ordinary `run` on the resulting graph at the original fuel.
+* `correct` and `Extension.preserves` prove that an existing `ReadsBack`
+   derivation survives arbitrary further linking. A successful root query
+   cannot have crossed a free port. `prefixRun` also preserves all shorter
+   stack prefixes, so linking cannot change the minimal lambda count. This
+   argument applies recursively to every child query.
+
+`Blocked.link` retains supplied sharing paths. Its replay proof also works
+for `Blocked.Plug`, which permits a different capture-avoiding replacement
+at each free occurrence. The open compiler uses this more general result.
+
+## Open compilation
+
+[`OpenScott.compile`](Formalization/OpenScott.lean) compiles a definition
+without following its calls. A port identifies an absolute group and member;
+`key_injective` rules out collisions. A recursive call uses the current
+group. A reference uses `resolveGroup`. The port index includes lexical
+depth, including the field binders of a Scott handler. Out-of-scope local
+variables and recursive calls outside a group fail compilation.
+
+`definitions` compiles a group given its assigned position. `library`
+assembles the resulting unshared fragments. `prepare` shares main and
+records its next unused label. `drive` takes this graph, a token state,
+the compiled library, and separate link and step budgets. When a key is
+demanded, every current occurrence of that key gets a separately shared
+copy. Calls inside the new copies remain open. Missing definitions fail
+only on demand. The resulting graph and its counter can be reused for
+the next query. This model still traverses the graph on each link.
+
+[`Fresh.allocate`](Formalization/Fresh.lean) preserves the invariant that
+each label belongs to at most one binder and no binder owns a label at or
+above the counter. This counts binders, not occurrences: the two sides of
+a fan must share a label. `expandErase` proves that ignoring fan paths
+gives exactly ordinary capture-avoiding linking.
+
+`OpenScott.query` proves `Distinct` and `Apart` on the resulting graph,
+exact replay by the ordinary token machine at the original step budget,
+and preservation of any prior readback. `driven` preserves the counter
+invariant across queries. These guarantees do not require a typed frontier.
+
+### Ordering open graphs
+
+[`OpenOrder.lean`](Formalization/OpenOrder.lean) extends the projected-stack
+interpretation to unresolved calls. At a free port the pointer machine
+stops: it can neither return an answer nor conflict with a pending binder.
+The interpretation records the lambdas preceding that stop, so shorter
+queries remain covered. A port can be interpreted at each requested rank
+without supplying a value. A separate scope condition proves that it really
+is free, including beneath Scott field binders. The finite guard suffix
+used in this proof is not allocated by the compiler.
+
+For an admitted main, `OpenScott.preparedOrdered` gives `OrderedReturns`
+on the prepared graph. `Stable` strengthens this to ordering after any
+substitution that meets the ranked export interfaces. `Stable.expand`
+preserves that property when a matching compiled member is expanded with
+fresh fan labels. The proof interprets the member under the caller's
+binders, using the same instance for recursive calls and the declared
+instances for imports. Ordering depends only on erasure; fan separation
+is proved independently.
+
+`OpenScott.drivenOrdered` therefore gives ordering for the **whole final
+graph** of any successful `drive` using the compiled source library,
+not just the route taken by that query. It does not assert that a query
+terminates or that one query reads an entire tree.
+
+### Open beta-adequacy
+
+[`OpenScott.prefixAdequate`](Formalization/OpenAdequacy.lean) starts with
+an admitted program and a successful observation using an empty frontier
+at depth `d`. At that **same depth** there is an open expansion with a
+beta reduction to the encoded value. `Layers` starts with free ports and
+adds independently compiled bodies by capture-avoiding placement. No
+rank-compatible default is required. The reduction exists for every
+labeling with the expansion's erasure.
+
+The proof compares this expansion with an auxiliary closed compilation.
+Only there, each unresolved port is replaced by the untyped term
+`(λx. x x) (λx. x x)`. Its only beta step reproduces itself. The source
+observation is unchanged by this completion (`completePrefix`), so the
+existing closed evaluator simulation gives an erased reduction.
+[`reflectValue`](Formalization/OpenBeta.lean) lifts that reduction back
+to the open graph: marker steps can be skipped, substitution respects
+free ports under binders, and a Scott constructor tree cannot contain
+the marker. Neither the marker nor the auxiliary library is part of the
+open graph.
+
+`OpenScott.adequate` uses `finiteObservation` to obtain such an expansion
+for every successful evaluation of an admitted recursive program.
+`OpenScott.correct` combines this with projected-stack ordering to give
+full tree readback after sharing the expansion, preserved by every
+subsequent `Blocked.Extension`. This includes the obstruction illustrated
+by [`readbackWithoutFrontier`](Formalization/Frontier.lean).
+
+## Demand-driven completeness
+
+For the syntax and admission rules, see the [source language](source.md).
+For every admitted program with a finite source observation,
+[`OpenScott.complete`](Formalization/Completeness.lean) gives a prepared main,
+a finite library containing exactly the successfully compilable entries,
+and a finite `Session` of actual `drive` calls. Each call starts at the root
+of the preceding call's returned graph. The final graph is `Fresh.Safe` and
+reads back the Scott encoding of the observation. `completeLibrary` works
+with **any successful output** of `OpenScott.library`. The distinction matters:
+admission does not require unused groups to compile.
+
+* [Demand](Formalization/Demand.lean) counts missing insertions relative to a
+   finite guide. A pointer step either agrees or demands a key that strictly
+   decreases this count, even for aliases that spend no token steps. Histories
+   identify binders, so fan labels need not coincide between the two graphs.
+* [DemandTree](Formalization/DemandTree.lean) proves minimality of the lambda
+   probes and processes children in order. Later links preserve earlier answers
+   and inherited stacks. Only `drive` inserts code; the guide is proof evidence.
+
+The session and its budgets are existential. This is not an executable strategy
+for choosing probes or fuel, nor a proof that one cyclic graph may be shared
+across recursive activations.
+
 ## Build and inspect
 
 Run `lake build` from this directory with the toolchain pinned in
@@ -171,5 +360,25 @@ open LSL.Source.Scott.StackRoute
 #check admittedOrdered
 #check correct
 #print axioms correct
+open LSL.Source.Unfold
+#print axioms finiteObservation
+#print axioms prefixCorrect
+#print axioms recursiveCorrect
+#print axioms noUniversalFrontier
+#print axioms LSL.Blocked.correct
+#print axioms LSL.Blocked.driven
+#print axioms LSL.Blocked.Extension.preserves
+#print axioms LSL.Fresh.expandErase
+#print axioms LSL.Source.OpenScott.query
+#print axioms LSL.Source.OpenScott.preparedOrdered
+#print axioms LSL.Source.OpenScott.Stable.expand
+#print axioms LSL.Source.OpenScott.drivenOrdered
+#print axioms LSL.Source.OpenScott.reflectValue
+#print axioms LSL.Source.OpenScott.prefixAdequate
+#print axioms LSL.Source.OpenScott.adequate
+#print axioms LSL.Source.OpenScott.correct
+#print axioms LSL.Source.OpenScott.complete
+#print axioms LSL.Source.OpenScott.completeLibrary
+#print axioms readbackWithoutFrontier
 LEAN
 ```

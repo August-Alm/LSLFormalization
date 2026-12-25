@@ -92,7 +92,7 @@ theorem constructor_body_guard (ctx : Guards) (count tag arity : Nat) (valid : t
       exact variableAt _ (Nat.add_lt_add_left (small i (by simp)) count)
   exact spine _ _ (variableAt _ (by omega)) (by simp)
 
-private theorem member_at {α β : Type} {rel : α → β → Prop} {xs ys} (pairs : PairwiseOn rel xs ys)
+theorem member_at {α β : Type} {rel : α → β → Prop} {xs ys} (pairs : PairwiseOn rel xs ys)
     {index : Nat} {y : β} (found : ys[index]? = some y) : ∃ x, xs[index]? = some x ∧ rel x y := by
   induction pairs generalizing index with
   | nil => simp at found

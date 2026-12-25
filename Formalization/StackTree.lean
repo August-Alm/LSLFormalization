@@ -14,6 +14,9 @@ def Block (focus : Focus term mark) (front : List Item) (count : Nat) (input : S
     Predicts focus (down [] [] (front ++ (qs index ++ .p .outside :: tail))) input [] []
 
 inductive Plan (focus : Focus term mark) : List Item → Stack → Prop where
+  | stop {front : List Item} {count : Nat} {input : Stack} :
+      Block focus front count input →
+      (∀ tail, Predicts focus (down [] [] ((front ++ qs count) ++ tail)) input [] []) → Plan focus front input
   | head {front base : List Item} {count arity : Nat} {ticket : Exit} {input output : Stack} :
       Block focus front count input →
       Run focus (down [] [] (front ++ qs count)) (up [] [] ((base ++ [.p ticket]) ++ qs arity)) input output →
@@ -47,6 +50,14 @@ theorem atRoot {out} : Predicts focus (up [] [] out) input out input := by
 theorem Plan.forward (tree : Plan focus front input) (ends : Ends front) (quiet : Quiet tail) :
     HandlesStack focus (front ++ tail) input := by
   cases tree with
+  | @stop _ count _ blocked halt =>
+    rcases splitQuiet quiet count with ⟨extra, rest, eq, _⟩ | ⟨index, rest, lt, eq, ok⟩
+    · refine ⟨extra, [], [], ?_, .inl rfl⟩
+      rw [List.append_assoc front tail, eq, ← List.append_assoc front]
+      exact halt rest
+    · refine ⟨0, [], [], ?_, .inl rfl⟩
+      rw [show qs 0 = [] by rfl, List.append_nil, eq]
+      exact blocked index lt rest ok
   | @head _ base count arity ticket _ output blocked route children =>
     rcases splitQuiet quiet count with ⟨extra, rest, eq, ok⟩ | ⟨index, rest, lt, eq, ok⟩
     · refine ⟨extra, ((base ++ [.p ticket]) ++ qs arity) ++ rest, output, ?_, .inr ?_⟩
