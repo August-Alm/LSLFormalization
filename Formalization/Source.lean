@@ -140,9 +140,10 @@ mutual
         Fields scope ctx fields types → Checks scope mode ctx (.con family args tag fields) (.data slot)
     | cases {mode ctx scrutinee ann branches slot layout result family} :
         Checks scope mode ctx scrutinee (.data slot) → scope.table[slot]? = some layout →
-      layout.family = family → Fits scope.table scope.params ann result →
-      Branches scope ctx result branches layout.fields →
-      Checks scope mode ctx (.casesOnData scrutinee ann branches family) result
+        layout.family = family → Fits scope.table scope.params ann result →
+        Branches scope ctx result branches layout.fields →
+        (bound : rank scope.table result ≤ rank scope.table (.data slot) := by decide) →
+        Checks scope mode ctx (.casesOnData scrutinee ann branches family) result
 
   inductive Fields (scope : Scope) : Context → List Expr → List Ranked → Prop where
     | nil {ctx} : Fields scope ctx [] []

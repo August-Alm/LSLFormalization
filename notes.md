@@ -151,7 +151,8 @@ For a data type $D$ with constructors $C_i$ taking fields $A_{i1},\ldots,A_{in_i
 
 **Construction.** In $C_i(u_1,\ldots,u_{n_i}):D$, each $u_j$ has the ranked type of its field. Apply the argument rule of part 1: every local variable $z$ free in $u_j$ must satisfy $r(z)\geq r(A_{ij})$. Any ordinary function arrows of a partially applied constructor still obey the arrow rules.
 
-**Case analysis.** In a match on $d:D$ returning $R$, check the scrutinee without an additional capture constraint. Each branch must return the same ranked type $R$. For every local variable $z$ captured from outside a branch, require
+**Case analysis.** In a match on $d:D$ returning $R$, require $r(R)\leq r(D)$.
+Check the scrutinee without an additional capture constraint. Each branch must return the same ranked type $R$. For every local variable $z$ captured from outside a branch, require
 
 $$
 r(z)\geq r(R).
@@ -485,7 +486,8 @@ identifies local `let` with lambda application. Constructors are saturated.
 one body per constructor, in declaration order, at a common result type. It
 filters the outer environment at the result rank **before** adding the pattern
 variables as locals. The last field has index zero. The scrutinee gets no
-additional filter. Term, parameter, group and member indices are separate.
+additional filter. `Checks.cases` bounds the common result rank by the rank of
+the scrutinee's actual data slot. Term, parameter, group and member indices are separate.
 
 * `ref group member [types]` instantiates a top-level member at explicit simple
     type arguments. Each use can choose a fresh valid ranked instance.
@@ -599,10 +601,11 @@ sufficient condition. `failure_has_parted` gives a necessary witness for a
 readback failure after reduction to the expected tree; a timeout is not such
 a failure, and a `.parted` state alone does not prove wrong readback.
 
-`correct_of_ordered` separates the two outstanding general obligations:
+`correct_of_ordered` separates two general obligations:
 
-1. `Adequate`: source evaluation and successful compilation imply a beta
-    reduction of the shared translation to the encoded result.
+1. `Adequate` (proved by `Recursive.adequate`): for admitted programs, source
+    evaluation and successful compilation imply a beta reduction of the
+    shared translation to the encoded result.
 2. `OrderedReturns`: derive the exit-order condition from source admission
     for arbitrary branches and fields, or find a counterexample. The earlier
     shared inspection proof assumes restored stacks, whereas the general
@@ -877,9 +880,9 @@ derivation of the active interface and run behavior for captures and calls.
 Keep ranking until such a replacement has a soundness proof and a usable
 diagnostic for every failed premise.
 
-### Weak tape descent fails across ranks
+### Weak tape descent and the elimination bound
 
-`WeakRanks` gives a closed Boolean counterexample to `WeakTape`:
+`WeakRanks` retains a closed Boolean counterexample to `WeakTape` under the old rules:
 
 ```
 let id = fun b => b
@@ -895,16 +898,27 @@ forces its codomain to be exactly T. The final call therefore gives d type T,
 and the argument to the outer choice gives x the type of id, T -> T. Thus
 rank(d) < rank(x), independently of slots or arrow slack. `extract` projects
 every source derivation to `Slice`; `strict` proves this gap even from the
-projected premises alone. `arm_param` inverts the selected branch.
+projected caller premises alone, without assuming the selector is typable.
 
 After 105 steps on the root two-question query the machine is leaving the
 first d with x at the root of a remaining tape tree. The binder of d is local
 and duplicated. `tape_bound` would require rank(x) <= rank(d). `no_extension`
 rules out every marking preserving just these two source ranks, even allowing
 arbitrary generated ranks. This is a direct root, not a hidden saved exit.
-The match can return a function of higher rank than its scrutinee; neither
-branch needs to capture d. The graph reads back true (`correct`). This refutes
-the proposed weak conjunction, not source correctness or `LogRanks` alone.
+The graph still reads back true (`readbackTrue`). Under the revised rule,
+`HeadUse.bound` proves that following a variable through any chain of match
+scrutinees and application function positions cannot increase rank. If the
+result is a function, its domain ranks strictly below the original variable
+(`HeadUse.domain`). Here this forces rank(x) < rank(d) through the two nested
+matches, contradicting `strict`. `notAdmitted` excludes every table.
+
+`Direct.main` changes just `worker (id true)` to `worker true`. The literal
+can use a rank-2 Boolean slot independently of the rank-0 identity argument.
+Thus d has rank 2 and x rank 1. `Direct.pending` verifies the same pending
+parameter at the duplicated d at step 57. Admission and readback both hold.
+The head theorem handles this source path, not arbitrary tape exits: a general
+`WeakTape` proof would still have to relate dynamic exits to such paths or
+other source rank constraints across calls, captures and field lookups.
 
 ### Control selection above suspended exits
 
@@ -1357,6 +1371,400 @@ Alternatively `ScottSound.correct_of_ordered` suffices given beta adequacy
 and all-query ordering. Neither route proves physical rewrite preservation
 or strategy progress; the Scott compiler also still rejects `recur`.
 
+### Computed closure application
+
+`Formalization/Closure.lean` separates the caller frame from the frame reached
+by computing the function. `Call.enter` runs the function path under a question;
+`Call.fetch` reverses the same path under a parameter exit to reach the delayed
+argument at the caller. `Call.apply` and `Call.parameter` restore the respective
+frames after a pass. Neither the function path nor the parameter occurrence is
+restricted to a particular driver, lexical depth or number of invocations.
+
+`application` is the source induction rule for successful `force` and `compile`.
+The function case locates a compiled lambda with its captured suppliers and
+`Ready` evidence. `Call.extend` preserves those suppliers and adds the delayed
+argument in the caller's group and environment. The argument case is needed
+only for smaller successful demands. `applyOfEnv` derives its request environment
+for result witnesses stable under older history. `Data` is one such witness;
+`dataReadback` transfers a located nullary result to the shared graph. Stability
+is not assumed of all functions. `curried` composes two calls with arbitrary
+handled arguments and body; the second lambda closes over the first argument.
+
+For a single use, `Available` says that moving its occurrence across the active
+captured history preserves the projection at its binder. Older rivals outside
+that prefix need not commute. `ready_of_unique` handles a unique occurrence.
+With two distinct possible uses, `ready_iff_clear` proves that the uniform rule
+requires an empty projection at this binder. This characterizes this proof rule,
+not correctness or source admission. A general ranked proof still needs to
+derive suitable active prefixes or use demand-specific evidence for reentry.
+No ranking implication or unconditional source soundness is assumed here.
+
+### Ranked reentry and active history
+
+`Formalization/RankedReservation.lean` rules out using the entire reached
+history as the active frame of `Closure.Function`. In `Reservation.program
+[true] false`, the inner lookup of the driver reaches its lambda with the
+outer true-branch occurrence still pending. `actual` and `computed` establish
+the reachable caller and the standalone function path. `unavailable` fails
+even for the particular false-branch use, not just the universal condition.
+`impossible` uses determinism at the empty-tape lambda to exclude every
+equivalent `Located` function certificate from that full caller frame.
+The program is admitted and correct (`counterexample`).
+
+`Closure.Split.fetch` places a parameter demand after the active caller prefix
+but before the suspended suffix. `Split.extend` uses that placement to extend
+the captured environment. `Split.lookup` derives a ready active frame for any
+direct variable lookup of a let-bound lambda: the only new occurrence targets
+the let binder, not the lambda parameter. This is independent of ranks.
+`actualDemand` reaches the real demand from the root, then applies this rule
+under the pending questions with the selector and older invocation suspended.
+The resulting callback projection is exactly `[ticket false, ticket true]`.
+
+It remains open whether ranked evaluation always supplies a suitable split
+for computed functions that themselves need earlier reservations. The split
+must support both the computation and the argument and captured suppliers;
+merely deleting a conflicting history entry is not justified.
+
+### Least history of a function computation
+
+`Formalization/MinimalHistory.lean` fixes the term, starting position, tape
+and log, but varies the history. A successful function path reaches a lambda
+with an empty tape. At that endpoint `pstep` reports `stuck` (no question or
+exit to consume); a missing or mismatched required exit instead gives `parted`.
+
+`existsCore` constructs a pair of histories `(need, give)` backwards from a
+finite path. A pop adds the required occurrence to `need`. A push cancels the
+first demand at its own binder, which must match on a successful path. If no
+such demand exists, that push survives in `give`. All other steps leave the
+pair unchanged. `extends_iff` shows that prefix comparison at each binder is
+equivalent to a single common extension modulo `SameStacks`. Thus neither a
+literal prefix of the interleaved history nor just a count is the criterion.
+
+For `Closure.Call`, `planExists`, `Plan.accepts`, `Plan.factor` and `Core.unique`
+give the following result, with equality interpreted per binder. Exactly the
+inputs `need ++ older` work, and the corresponding output is `give ++ older`.
+Both minimal stacks are unique up to `SameStacks`. The proof is independent of
+source ranks and does not require an affine function or a fixed driver layout.
+
+`Plan.optimal` proves that some split of these frames supports `Closure.Split`
+iff the minimal residual `give` satisfies `Ready`. For a lambda with two
+distinct possible parameter uses, `Plan.duplicated` reduces this to the single
+condition `boundBy t lam give = []`. If that fails, changing the common older
+suffix cannot repair this uniform rule. This is not a necessity theorem for
+correct graph readback, nor does a ready split by itself supply `Env`.
+
+In the ranked reentry example, `Reentry.driverPlan` has empty input and leaves
+the driver occurrence. `Reentry.callbackPlan` needs exactly that occurrence
+and leaves the false-branch callback ticket. `callbackNeedsCaller` characterizes
+all successful inputs for the latter: the driver occurrence must be newest at
+the let binder. The older rival callback can remain suspended in both cases.
+
+### Residual counterexample
+
+`Formalization/Residual.lean` retains the program that refuted both residual
+clearance and general `Source.Scott.Correct` before the elimination bound:
+
+```fsharp
+let f g b = if b then g true else g false
+f (fun x -> (if x then f else f) (fun y -> y) false) true
+```
+
+The selector inspects a rank-0 local to return a rank-2 function. The branches
+cannot use the low local but can both name the global `f`. `Residual.notAdmitted`
+now excludes this program at every ranking. No recursion or polymorphism is
+involved. Replacing the selection by a direct lookup gives the earlier
+`RankedReservation` example, which does read back correctly.
+
+At the inner function position reached by `rootPath`, evaluating `x` consumes
+the outer true-branch use of `g`. Returning through the selector reinstates it.
+The standalone computation reaches the driver lambda after 20 steps; removing
+the true ticket gives `parted`. `plan` and `everyPlan` prove the projection of
+the minimal residual at that lambda is exactly the singleton true ticket.
+It cannot be suspended (`noSplit`), despite appearing on both sides of the
+computation. The inner call chooses the other use of `g`.
+
+`conflict` verifies a pointer conflict. Independently, `missing` uses a finite
+stuck transition to exclude *any* successful shared token run on the two
+questions required by the encoding of false. `wrong` and `failedEncoding` show
+the failed readback independently of source admission.
+`betaResult` proves that ordinary beta reduction still yields the expected
+normal form. This is a result about the initial graph's token semantics, not
+a physical graph rewrite experiment or a refutation of typed lambda soundness.
+
+### Bounding elimination by the scrutinee
+
+`Source.Checks` requires `rank(result) <= rank(scrutinee)` at each match.
+`EliminationRank` proves that for a function result `A -> B` with extra
+rank `e`, this means **both** `rank(A) + e < rank(scrutinee)` and
+`rank(B) + e <= rank(scrutinee)`. These are ordinary weighted constraints.
+
+* In `Residual`, the selector inspects the callback input `X`, returning the
+    global driver of type `(X -> R) -> C`. It needs at least two ranks more than
+    `X`. `Residual.rejectedSelector` inverts that typing under any valid example table.
+    Neither raising `X` nor using other slots elsewhere breaks the cycle.
+* `(if b then h else k) b` cannot pass: the function input is exactly the
+    rank of the inspected variable (`selectAndApply`). This also affects a fold
+    over `xs` that returns an endofunction on that same ranked list, for example
+    a difference list with its input and output list slots tied. Merely having
+    the same surface type does not tie the slots. An independent Boolean flag at
+    rank 1 can select functions on rank-0 Booleans (`freshBool`).
+* A stored field projection already satisfies the bound (`storedField`).
+    Same-slot `append` and `reverse` meet it by equality. The existing `mapList`
+    and `foldr` examples have rank-1 input list and rank-1 output, including a
+    function accumulator. In their recursive branches the tail must survive
+    restriction at the result rank before being passed as an argument
+    (`recursiveTail`); for a same-slot tail this already implies the new bound.
+    A nonrecursive match on fixed low data returning a high constant, even an
+    independent function, faces a genuinely new restriction.
+* Distributing the two arguments of the failing selector into its branches
+    gives `if x then f id false else f id false`. `Distributed.both` checks both
+    eliminations at rank 0, and `accepted`, `evaluatesFalse` and `correct` certify
+    this program. This is not a general rewrite theorem. Moving arguments under
+    a branch can change capture checks and duplicate syntax. In particular no
+    automatic transformation is enabled here.
+
+`EliminationSearch.lean` compared source evaluation, encoding, shared readback
+and the root pointer query. The first family uses rank-0 Booleans throughout
+(5 drivers, 6 callbacks, 6 flag expressions, 6 wrappers, 2 outer flags).
+The second uses `H` and `L` Boolean slots at 1 and 0, and drivers of type
+`(H -> L) -> L -> L`. A selector of type `H` chooses between partially
+applied drivers of type `L -> L`, exactly at the bound. The lower expressions
+are literals or matches on `H` returning `L` (3 drivers, 6 selectors, 4 left
+and 4 right callbacks, 4 flags, 2 outer flags). All 2,160 + 2,304 cases agreed
+and completed, with a 4,000-step budget retried at 150,000 on exhaustion.
+These are generated experiments using the indicated rank assignments, not
+kernel-checked admission of every instance or a proof of soundness. They do
+not cover arbitrary data fields, recursive definitions or non-Boolean outputs.
+
+### Pending exits along head paths
+
+`WeakRanks.HeadUse.descend` follows the compiled function edges of applications
+and matches to the head occurrence. Only questions are added; the original tape,
+log and history survive. `Pending.request` starts from a reached parameter use,
+fetches the argument under the availability hypothesis and replays its return.
+On leaving the argument, the log head becomes a pending exit. At the head
+variable its rank is strictly below the variable's rank, provided the two binder
+marks agree with the checked domain and context entry.
+
+`Pending.handler` handles a different route. For a parameter bound at a handler
+root, the occurrence pushes its own exit, then leaving the handler argument
+promotes a second exit from the log. The tape projection gains exactly these
+two exits in that order, regardless of the number of earlier and later arms.
+The strict inequality is for the **first** exit: domain rank < function result
+rank <= scrutinee rank <= head variable rank. It does not assign a source
+parameter rank to the generated handler ticket. `Pending.Direct.fromSource`
+starts at step 53 of the admitted control, using the same selector judgment as
+`WeakRanks.Direct.admitted`, and derives the boundary without assuming step 57.
+
+`Pending.Walk` bounds both variable leaves and pointer returns from below.
+Reversal swaps these crossings; framing and replay preserve the bound.
+`Walk.via` composes a typed head path with a ready closure lookup whose
+function computation already meets its arrow rank bound. The entire path to
+the caller argument meets the original expression's result rank bound.
+`Walk.protects` proves membership and weak ordering for every exit in a
+sufficiently low ranked tape suffix at each successful crossing of that path.
+
+This is not general `WeakTape`: it does not cover attempted failed returns or
+all exits created inside a walk. Deriving the function bounds, availability,
+and binder-rank correspondence from source checking across arbitrary captured
+environments and pattern fields remains open. These are proof obligations,
+not additional compiler checks.
+
+### All-query tape bounds
+
+`TapeFlow.Flow.weakTape` proves the whole `WeakTape` conclusion from local
+equations on syntax addresses. Each address has a state with two transitions
+(question and pointer) that cannot increase its level. Application identifies
+the transitions of the function with the result and argument; abstraction
+identifies the question transition with the body and the pointer transition
+with bound occurrences. A ticket carries the state of its lambda, not that of
+its occurrence. The lambda level bounds its ticket rank from above, whereas
+at a duplicated local binder the rank bounds the occurrence level from above.
+States may be cyclic. `Flow.step` preserves tape, log and saved-prefix typing;
+`Flow.point` covers child queries with arbitrary question counts. The final
+comparison is made before stepping, so even attempted failed returns count.
+
+`TapeFlow.isolated` needs no typing or mark hypothesis. From the root, count
+function edges, subtract one (saturating) on a body edge, and reset on an
+argument edge. If an exit is in the remaining tape of any queried boundary,
+its binder has count zero. In particular `let` tickets and syntactically
+supplied curried parameters are never such exits. This is about direct tape
+roots, not descendants or log entries. The proof tracks which question indices
+still lead to syntactically supplied lambdas using `seek`. Together with the
+global spine invariant this gives `weakOfExposed`, comparing only unsupplied
+local binders against duplicated local targets. `TwoResults.ranked` applies it
+to a nested Boolean selector with ranks 2 and 0. Its `noDomainBound` explains
+why bounding the ticket by the occurrence level would be too strong.
+
+`Mixed.noFlow` rules out even the refined deterministic port equations for a
+particular admitted ranking. The same `d` selects a rank-0 variable `y` in
+one match and a lambda with rank-1 parameter in another. The first arms must
+have identical ports (the pointer transition of the same scrutinee state),
+but duplication of `y` forces level at most 0 and the parameter requires at
+least 1. This holds for arbitrary state spaces. The higher-order alternative
+is not taken in this run: evaluation and shared readback both give false.
+This refutes the uniform-port proof route for that ranking, not `WeakTape`.
+The general source implication remains open. A proof must allow different
+match uses of a shared data value to transport different result information,
+or avoid assigning the same static port to their corresponding arms.
+
+### A self-indexed Boolean interface
+
+`SelfBool` interprets the Scott Boolean at the machine level. The analogy
+with `SelfGen` and `SelfInst` is semantic: Lean's Boolean indexes a witness
+for the actual selected arm. No recursive type equations, runtime tags or
+new source rules are added. `Self` fixes a constructor occurrence and a rank
+bound, not a result type. `gen` constructs the witness for either literal.
+`Self.capture` transports it through a shared let and an arbitrary saved
+log prefix. The inverse uses a binder-local pop, not a global stack pop.
+
+`Self.inst` accepts a new ranked family and tape predicate at each use.
+The two arms may accept different tapes. At the selected index the predicate
+must imply the corresponding rank bound; the motive ranks fit the selector.
+`source` specializes to the constant motive of a checked source match, given
+the scrutinee interpretation. `Self.elim` transports a handler's dependent
+result and specification along the composed route; the handlers supply the
+result evidence, not an evaluator for arbitrary Lean types. `Self.select`
+closes the interface under Boolean-valued selection. The outgoing Boolean
+ticket has to fit the match result bound on the way back. `Repeated.sameTicket`
+checks the case where test and result are the very same shared constructor.
+
+`Mixed.faithful` and `Mixed.twoUses` use the same guarded marking: no uniform
+port assignment exists, yet both eliminations have bidirectional routes from
+the same literal, at ranks 0 and 2. `Mixed.separated` gives a rank-1 ticket
+admissible only in the latter context. These are local contracts; the root
+execution does not visit the higher-order alternative. `Segment.exclude`
+shows that any reachable `WeakTape` violation must still be reachable from
+the endpoint of a verified segment. This does not cover endpoints by itself.
+General coverage of queries, computed suppliers, and constructors with fields
+is still needed for the full source theorem.
+
+### Self-indexed constructors and fields
+
+`SelfData.Self` describes the reversible head protocol by tag, number of
+later arms, arity and physical ticket. `gen` and `Self.openAt` work for any
+such split, including nullary constructors. `compiledGen` packages the
+constructor declaration, successful compilation and the original argument
+expressions delayed in a supplied source environment. `Formed.elim` indexes
+the motive by that lazy `Head.con`, not by an arbitrary list of the right
+length. The branch must realize its specification; its result rank bounds
+both endpoint tapes and may not exceed the scrutinee level. Compilation does
+not determine the environment or family uniquely from erased code. This is
+not yet a logical relation proving the supplied environment realizes the log.
+
+`field` and `pattern` are separate ranked routes. `direct` composes them
+for a literal scrutinee at arbitrary arm and field positions. The generated
+slot is affine. At the source occurrence we need affinity or the field's
+tape bound on each crossing, not a comparison of field and match-result
+ranks. The child computation must return a history from which the slot and
+then the pattern occurrence can be popped. The reissued handler ticket
+skips the pattern binder by address separation.
+
+`Projection.lift` transports a computation through one unary predecessor
+match. `Projection.nested` iterates this for `Unary.graph num depth` at any
+address with arbitrary ambient tape, log and history. The outgoing ticket
+belongs to the innermost numeral; the proof derives the intervening pops by
+affinity and disjoint addresses. This is a head observation, not a proof for
+all readback queries. General computed scrutinees, environment realization
+and the derivation of all return obligations from source ranks remain open.
+
+### Recursive thunk interpretation
+
+[Recursive.lean](Formalization/Recursive.lean) proves `Adequate` without a
+fragment predicate. `Susp` relates a delayed source expression to its erased
+Scott code instantiated with closed terms. Each source environment entry
+recursively relates to the term at the same index. A longer term environment
+is allowed: inlining an import resets source lookup to the empty environment.
+`Env.cons` extends a closure, and `Delayed.push` extends a selected handler
+with the actual fields in reverse binder order. These are proof objects;
+the compiler does not substitute environments or evaluate stored fields.
+
+`forcing` inducts on evaluator fuel, independently of compilation fuel.
+Its result describes either a function with a related captured environment
+or a Scott constructor with related suspended arguments. The function and
+scrutinee may themselves be computed. `observing` recursively forces just
+the finite output tree. `Red.lift` transfers the resulting erased reduction
+to the original decorated term. Source admission is used for lexical closure
+via `admitted_guard`, not to assume a dynamic rank invariant. The theorem
+requires successful compilation; `.recur` still compiles to `none`.
+
+`pointer` proves `QueryReads false` on the shared term, with no LIFO premise.
+`Clash` follows the encoded result from an input tape and history: a node
+tests at most its lambda count (including shorter starvation probes), or a
+successful parent passes its actual output history to an indexed child.
+`checked` transfers readback when there is no such conflict. `necessary`
+gives readback or a clash, not an exclusive alternative. This criterion need
+not quantify over all output points as `OrderedReturns` does. `failure`
+also localizes a failure on the plain translation to a duplicated local
+binder outside constructor scaffolding. The missing implication is that
+source admission excludes the relevant clashes. The substitution relation
+does not identify an arbitrary captured thunk with a particular live log
+inside the original graph; `thunkReadback` concerns a realization of its
+instantiated term at the root.
+
+### WeakTape via individual ticket origins
+
+[TapePath.lean](Formalization/TapePath.lean) proves `weak_iff` for arbitrary
+terms and marks. Remove one pending bound ticket and everything below it.
+The path above it begins with an empty tape, either going up from a binder
+after variable emission or going down into a function after promotion from
+the argument log. A child-query reset can reflect this path at the root.
+The reversed path retraces the forward crossings up to binder-local history
+equivalence, stopping at the mirrored origin. Conversely, restoring the
+suffix realizes every forward boundary as a queried boundary. This includes
+attempted returns, not just successful crossings.
+
+`Calls.weakOfCalls` gives a sufficient condition. For positive-rank origins
+not excluded by syntactic supply or depth-zero emission, exhibit a reference
+call with the matching endpoint and log and a lower bound on duplicated local
+crossings. `Calls.rankedCall` gets the bound from an arrow-ranked `Pending.Walk`.
+Neither endpoint needs a matching history: erasure makes successful steps
+deterministic, so another history can stop earlier but cannot redirect the
+path. The reverse direction checks the boundary even at that earlier stop.
+The missing step is to derive the bounds and routing from `Checks` for
+arbitrary computed functions and Scott handlers. Reference calls are a proof
+technique, not an extra acceptance condition or a claimed necessary property.
+
+For a nullary constructor, `Nullary.Pair` needs just two finite safe segments:
+the full question tape to the tagged reply with singleton history, and back.
+Quiet extensions, short probes and child resets then give both `WeakTape` and
+`OrderedReturns` for all queries. `Nullary.pair` obtains these segments from
+`SelfData.Self` at arity zero. `Mixed.separates` verifies them directly on
+the same marks for which no deterministic `TapeFlow.Flow` exists. Only the
+two segments use a finite step budget; the conclusions have no such bound.
+
+### From source ranks to WeakTape for Boolean data
+
+[TapeEnv.lean](Formalization/TapeEnv.lean) proves `checkedWeak` for any
+`TableOK` table over `bits` (one family, two nullary constructors), any
+library, a checked closed data expression and any successful compilation.
+`admittedWeak` packages this for `Admits`. No evaluation, successful history,
+or reference-call premise is required. `RankedCode` records domain ranks for
+source lambdas and lets, argument thresholds, result thresholds for matches,
+and zero marks for generated Scott binders. No source rules change.
+
+`Route` works on the history-free machine in both directions. Each edge
+protects a rank floor at duplicated local crossings and checks all internal
+tickets when the ambient suffix is bounded by that floor. `Call.fetch` first
+extends the reversed function route by the fresh ticket at the function's
+rank, then lowers the floor to the parameter rank. Reversing this order would
+lose the justification for transporting tickets across computed calls.
+
+`Real` recurses on ranked types. A function provides its computed lambda and
+captured log, and interprets the body for every supplying call and every
+requested argument ticket. `Env` factors each lexical lookup into a saved
+prefix and the binder's captured log. A Boolean provides an actual tagged
+exchange; `select` uses the result-to-scrutinee bound at each use, without
+assigning the shared data a fixed result type. `fundamental` constructs this
+interpretation by induction on compilation fuel, including imported bodies.
+
+`Route.predict` transfers safety to every checked prefix, even if the next
+history check fails. Padding and quiet suffixes cover short probes and all
+child resets. This proves `WeakTape`, not `OrderedReturns`. Extending the
+source proof to arbitrary data needs a field-indexed reply with delayed
+lookups, including recursive slots whose rank need not decrease. The current
+structural recursion on `Ranked` does not unfold a data slot into its fields.
+
 ### Remaining phases
 
 **Phase II** studies semantic correctness for
@@ -1378,8 +1786,8 @@ constraint throughout. The following are technical obligations, not phase order:
     affine definition, accounting for label renaming, then use `Simulated.readsBack`.
 5. **Top-level polymorphism.** Extend schemes to symbolic type parameters and
     prove instantiation respects equality of entire ranked types.
-6. **Algebraic data and recursion.** Investigate monomorphic recursive groups and
-    the conjecture that a closed, rank-safe program evaluating to a finite first-order
-    constructor value reads back correctly after Scott translation. Relate a pointer
+6. **Algebraic data and recursion.** Establish finite-data correctness under
+    the strengthened elimination bound before extending the result to
+    monomorphic recursive groups. Relate a pointer
     machine with primitive constructors and cases to the translation, especially
     the LIFO obligation for temporary branch and field exits under weak storage bounds.

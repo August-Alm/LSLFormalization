@@ -49,7 +49,7 @@ def turn (state : PState) : PState :=
 
 def Valid (t : Term) (state : PState) := ∃ term, t.sub state.pos.addr = some term
 
-private theorem undo {t : Term} {s next : PState} (valid : Valid t s) (size : s.Sized t)
+theorem undo {t : Term} {s next : PState} (valid : Valid t s) (size : s.Sized t)
     (step : pstep t s = .next next) : Valid t next ∧
       ∃ hist, pstep t (turn next) = .next {turn s with hist := hist} ∧ SameStacks t s.hist hist := by
   obtain ⟨pos, tape, log, hist⟩ := s

@@ -108,7 +108,7 @@ theorem SameStacks.pop {t left right a o rest} (same : SameStacks t left right)
   · subst b; exact head.symm
   · rw [tail b hit, others b hit, same]
 
-private theorem replay_step {t s next hist} (step : pstep t s = .next next)
+theorem replay_step {t s next hist} (step : pstep t s = .next next)
     (same : SameStacks t s.hist hist) :
     ∃ more, pstep t {s with hist := hist} = .next {next with hist := more} ∧ SameStacks t next.hist more := by
   obtain ⟨pos, tape, log, old⟩ := s

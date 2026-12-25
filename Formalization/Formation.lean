@@ -64,7 +64,7 @@ def handler (root : Addr) (tag size : Nat) := bodyAt tag (link root size size)
 def fieldOcc (root : Addr) (count size later : Nat) := armAt (hub root count size) later
 def slot (root : Addr) (index later : Nat) := bodyAt index (testAt root index later)
 
-private theorem splitArgs (count index later : Nat) :
+theorem splitArgs (count index later : Nat) :
     ∃ pre post, args count (index + 1 + later) = pre ++ .var (count + later) [] :: post ∧
       pre.length = index ∧ post.length = later := by
   rw [show index + 1 + later = later.succ + index by omega]
@@ -93,7 +93,7 @@ private theorem boundAt (root : Addr) (early late : Nat) :
   rw [body_add, body_add early 1]
   simpa [bodyAt, binder] using (bodyFacts (.body :: bodyAt early root) late 0).1
 
-private theorem fnSplit (root : Addr) (early late : Nat) :
+theorem fnSplit (root : Addr) (early late : Nat) :
     fnAt root (early + 1 + late) = testAt root early late := by
   induction early with
   | zero => rw [Nat.add_comm 1 late]; rfl

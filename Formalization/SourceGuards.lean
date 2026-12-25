@@ -306,7 +306,7 @@ private theorem member_at {α β : Type} {rel : α → β → Prop} {xs ys} (pai
     | zero => simp at found; subst y; exact ⟨_, rfl, head⟩
     | succ index => exact ih found
 
-private theorem import_checked {table library index member params ty}
+theorem import_checked {table library index member params ty}
     (ok : exports table library index member params ty) :
     ∃ body interface, lookupBody library index member = some body ∧
       Checks ⟨table, params, interface, exports table (library.drop (index + 1))⟩ true [] body ty := by
@@ -376,7 +376,7 @@ private theorem compile_guard {decls library table} (valid : TableOK decls table
         exact fields_guard values (fun h eq => ih h eq) eq (constructor_guard _ _ _ _
           (List.getElem?_eq_some_iff.mp found).choose)
       · simp [guard, size] at built; cases built
-    | @cases _ _ _ ann _ _ _ _ _ scrut found same _ handlers =>
+    | @cases _ _ _ ann _ _ _ _ _ scrut found same _ handlers _ =>
       exact match_guard (ann := ann) (library := library) (fuel := fuel) (group := group)
         valid scrut found same handlers (fun h eq => ih h eq) built
 

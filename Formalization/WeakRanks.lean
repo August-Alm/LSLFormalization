@@ -15,40 +15,48 @@ def plain := (compile decls [] 20 none program).get (by decide)
 
 theorem compiled : compile decls [] 20 none program = some plain := rfl
 
-theorem admitted : Admits decls [] program bt := by
-  let scope : Scope := ⟨table, [], [], exports table []⟩
-  let bool := Ranked.data 0
-  let fn := Ranked.arr bool bool 0
-  have fits : Fits table [] bt bool := .data rfl rfl .nil
-  have arrow : Fits table [] ft fn := .arr fits fits
-  have branch : Checks scope true [(bool, .hid), (fn, .glob)] arm (.arr fn bool 0) :=
-    .lam arrow (.app (dom := bool) (extra := 0) (.var (zone := .loc) rfl (by decide))
-      (.con rfl rfl .nil rfl .nil))
-  have test : Checks scope true [(bool, .loc), (fn, .glob)] choose bool :=
-    .cases (slot := 0) (.var (zone := .loc) rfl (by decide)) rfl rfl fits
-      (.cons (.var (zone := .loc) rfl (by decide)) (.cons (.var (zone := .loc) rfl (by decide)) .nil))
-  refine ⟨table, bool, layouts_ok, fits, .bind arrow (.lam fits (.var (zone := .loc) rfl (by decide)))
-    (.bind arrow (.lam fits ?_) ?_)⟩
-  · exact .app (dom := fn) (extra := 0) (.cases test rfl rfl (.arr arrow fits)
-      (.cons branch (.cons branch .nil))) (.var (zone := .glob) rfl (by decide))
-  · exact .app (dom := bool) (extra := 0) (.var (zone := .glob) rfl (by decide))
-      (.app (dom := bool) (extra := 0) (.var (zone := .glob) rfl (by decide)) (.con rfl rfl .nil rfl .nil))
+inductive HeadUse (index : Nat) : Expr → Prop where
+  | var : HeadUse index (.var index)
+  | app {fn arg} : HeadUse index fn → HeadUse index (.app fn arg)
+  | matchHead {test ann arms family} : HeadUse index test →
+      HeadUse index (.casesOnData test ann arms family)
+
+theorem HeadUse.bound {scope mode ctx expr result index input zone}
+    (path : HeadUse index expr) (typed : Checks scope mode ctx expr result)
+    (entry : ctx[index]? = some (input, zone)) : rank scope.table result ≤ rank scope.table input := by
+  induction path generalizing result with
+  | var =>
+    cases typed with
+    | var lookup _ => rw [entry] at lookup; cases lookup; exact Nat.le_refl _
+  | app _ ih =>
+    cases typed with
+    | app fn _ =>
+      have lower := ih fn
+      rw [rank] at lower
+      omega
+  | matchHead _ ih =>
+    cases typed with
+    | cases test _ _ _ _ bound => exact Nat.le_trans bound (ih test)
+
+theorem HeadUse.domain {scope mode ctx expr index input zone dom cod extra}
+    (path : HeadUse index expr) (typed : Checks scope mode ctx expr (.arr dom cod extra))
+    (entry : ctx[index]? = some (input, zone)) : rank scope.table dom < rank scope.table input := by
+  have lower := path.bound typed entry
+  rw [rank] at lower
+  omega
 
 theorem evaluates : Evaluates [] program (.con 0 0 []) := ⟨40, rfl⟩
 
 set_option maxRecDepth 32768 in
 set_option maxHeartbeats 6400000 in
-theorem correct : Correct decls [] program bt := by
-  refine certified (value := .con 0 0 []) (expected := .lam (.lam (.var 1))) 40 20 1000 5 rfl compiled ?_ ?_
-  · rw [encode]; rfl
-  · decide +kernel
+theorem readbackTrue : ReadsBack (share plain) (.lam (.lam (.var 1))) := by
+  exact readback_sound 1000 _ 5 [] Stacks.empty [] _ (by decide +kernel)
 
 def Slice (scope : Scope) (result input selected : Ranked) : Prop :=
-  ∃ ident output outer inner,
+  ∃ ident output outer,
     let fn := Ranked.arr input output outer
     let ctx := (input, Zone.loc) :: restrict scope.table fn [(ident, .glob)]
     Checks scope true [] (.lam bt (.var 0)) ident ∧
-    Checks scope true ctx (.casesOnData choose (.arr ft bt) [arm, arm]) (.arr selected output inner) ∧
     Checks scope true (restrict scope.table selected ctx) (.var 1) selected ∧
     Checks scope false [(fn, .glob), (ident, .glob)] (.app (.var 0) (.app (.var 1) (bit true))) result
 
@@ -61,22 +69,11 @@ theorem extract {scope result} (ok : Checks scope false [] program result) :
       cases work with
       | lam _ body =>
         cases body with
-        | app select arg => exact ⟨_, _, _, _, _, _, identity, select, arg, call⟩
-
-theorem arm_param {scope result input selected} (slice : Slice scope result input selected) :
-    ∃ ctx output, Checks scope true ((selected, .loc) :: ctx) (.app (.var 0) (bit true)) output := by
-  obtain ⟨_, _, _, _, _, select, _, _⟩ := slice
-  cases select with
-  | @cases _ _ _ _ _ _ layout _ _ _ _ _ _ branches =>
-    generalize layout.fields = fields at branches
-    cases branches with
-    | cons first _ =>
-      cases first with
-      | lam _ body => exact ⟨_, _, body⟩
+        | app _ arg => exact ⟨_, _, _, _, _, identity, arg, call⟩
 
 theorem strict {scope result input selected} (slice : Slice scope result input selected) :
     rank scope.table input < rank scope.table selected := by
-  obtain ⟨ident, output, outer, inner, identity, _, arg, call⟩ := slice
+  obtain ⟨ident, output, outer, identity, arg, call⟩ := slice
   cases identity with
   | lam _ body =>
     cases body with
@@ -94,6 +91,26 @@ theorem strict {scope result input selected} (slice : Slice scope result input s
                 simp [restrict, zoneOf] at eq sel fn used
                 obtain ⟨rfl, _⟩ := sel
                 simp_all [rank] <;> omega
+
+theorem rejected {scope result} : ¬ Checks scope false [] program result := by
+  intro typed
+  cases typed with
+  | bind _ identity rest =>
+    cases rest with
+    | bind _ work call =>
+      cases work with
+      | lam _ body =>
+        cases body with
+        | app select arg =>
+          have path : HeadUse 0 (.casesOnData choose (.arr ft bt) [arm, arm] 0) :=
+            .matchHead (.matchHead .var)
+          have low := path.domain select (by rfl)
+          have high := strict (scope := scope) (result := result) ⟨_, _, _, identity, arg, call⟩
+          omega
+
+theorem notAdmitted : ¬ Admits decls [] program bt := by
+  rintro ⟨_, _, _, _, typed⟩
+  exact rejected typed
 
 def param : Addr := [.arg, .body, .fn]
 def selectedParam : Addr := [.arg, .fn, .fn, .body] ++ param
@@ -137,4 +154,65 @@ theorem no_extension (scope : Scope) (result : Ranked) :
   rintro ⟨_, _, _, slice, low, high, weak⟩
   exact impossible slice low high weak
 
+namespace Direct
+
+def main := Expr.bind ft (.lam bt (.var 0)) (.bind ft worker (.app (.var 0) (bit true)))
+def code := (compile decls [] 20 none main).get (by decide)
+def slots : Table := [⟨0, [], 0, [[], []]⟩, ⟨0, [], 2, [[], []]⟩]
+
+abbrev low := Ranked.data 0
+abbrev high := Ranked.data 1
+abbrev ident := Ranked.arr low low 0
+def selection := Expr.casesOnData choose (.arr ft bt) [arm, arm] 0
+
+theorem selected : Checks ⟨slots, [], [], exports slots []⟩ true [(high, .loc), (ident, .glob)]
+    selection (.arr ident low 0) := by
+  let scope : Scope := ⟨slots, [], [], exports slots []⟩
+  let fn := ident
+  have small : Fits slots [] bt low := .data rfl rfl .nil
+  have large : Fits slots [] bt high := .data rfl rfl .nil
+  have arrow : Fits slots [] ft fn := .arr small small
+  have branch : Checks scope true [(high, .loc), (fn, .glob)] arm (.arr fn low 0) :=
+    .lam arrow (.app (dom := low) (extra := 0) (.var (zone := .loc) rfl (by decide))
+      (.con rfl rfl .nil rfl .nil))
+  have test : Checks scope true [(high, .loc), (fn, .glob)] choose high :=
+    .cases (slot := 1) (.var (zone := .loc) rfl (by decide)) rfl rfl large
+      (.cons (.var (zone := .loc) rfl (by decide)) (.cons (.var (zone := .loc) rfl (by decide)) .nil))
+  exact .cases test rfl rfl (.arr arrow small) (.cons branch (.cons branch .nil))
+
+theorem admitted : Admits decls [] main bt := by
+  have valid : TableOK decls slots := by
+    intro layout mem
+    simp [slots] at mem
+    rcases mem with rfl | rfl <;>
+      exact ⟨_, rfl, rfl, by simp, .cons .nil (.cons .nil .nil), by simp [Stored]⟩
+  have small : Fits slots [] bt low := .data rfl rfl .nil
+  have large : Fits slots [] bt high := .data rfl rfl .nil
+  have arrow : Fits slots [] ft ident := .arr small small
+  refine ⟨slots, low, valid, small, .bind arrow (.lam small (.var (zone := .loc) rfl (by decide)))
+    (.bind (ty := .arr high low 0) (.arr large small) (.lam large ?_) ?_)⟩
+  · exact .app (dom := ident) (extra := 0) selected (.var (zone := .glob) rfl (by decide))
+  · exact .app (dom := high) (extra := 0) (.var (zone := .glob) rfl (by decide))
+      (.con rfl rfl .nil rfl .nil)
+
+private def event := match stop code 57 (.first 2) with
+  | .next next => next
+  | _ => .first 2
+
+set_option maxRecDepth 16384 in
+theorem pending : ∃ state, Queried code state ∧ state.pos = .down use ∧
+    binderOf code use = some param ∧ binderOf code other = some param ∧ other ≠ use ∧
+    ((tapeExits state.tape).map (fun exit => binderOf code exit.occ))[0]? = some (some selectedParam) := by
+  refine ⟨event, ⟨[], [], 2, .root, stop_reach (n := 57) rfl⟩, ?_⟩
+  decide +kernel
+
+set_option maxRecDepth 32768 in
+set_option maxHeartbeats 6400000 in
+theorem correct : Correct decls [] main bt := by
+  refine certified (value := .con 0 0 []) (term := code) (expected := .lam (.lam (.var 1)))
+    40 20 1000 5 rfl rfl ?_ ?_
+  · rw [encode]; rfl
+  · decide +kernel
+
+end Direct
 end LSL.Source.Scott.WeakRanks

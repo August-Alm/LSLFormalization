@@ -500,8 +500,9 @@ therefore transfers readback to the original term.
   allows equal ranks when saved occurrences cannot lead to a rival use.
   [QueryPrefix](Formalization/QueryPrefix.lean) proves ordered returns for the
   closed repeated-box projection that defeats strict descent.
-  [WeakRanks](Formalization/WeakRanks.lean) refutes weak tape descent for every
-  source ranking of a closed Boolean program with correct graph readback.
+  [WeakRanks](Formalization/WeakRanks.lean) proves head rank monotonicity through
+  matches and applications. The old weak-tape counterexample is now unrankable;
+  a two-slot variant retains the pending exit with the required rank order.
   [Control](Formalization/Control.lean) isolates suspended tape and history
   during that selection and composes reversible selectors with branch routes.
   [Environment](Formalization/Environment.lean) generalizes dispatch to any
@@ -521,6 +522,57 @@ therefore transfers readback to the original term.
   inspecting the same box any positive number of times.
   [Reentry](Formalization/Reentry.lean) proves readback for arbitrarily nested
   callbacks reentering one shared driver and selecting a callback parameter.
+  [MinimalHistory](Formalization/MinimalHistory.lean) proves the unique least
+  input and residual stacks of a successful function path, and an exact test
+  for the existence of a ready split.
+  [Residual](Formalization/Residual.lean) proves the old failed Boolean program
+  is now rejected for every ranking. Its unguarded translation still gets stuck
+  on the required two-question query despite beta-normalizing to false.
+  [Pending](Formalization/Pending.lean) connects typed head paths to actual
+  pending exits, including the two exits in the nested selector in `WeakRanks.Direct`.
+  It also proves conditional rank bounds throughout reversed closure lookup.
+
+  [TapeFlow](Formalization/TapeFlow.lean) proves `WeakTape` from static port
+  equations, isolates syntactically supplied binders for arbitrary terms, and
+  shows why one fixed port per address does not cover all source rankings.
+
+  [SelfBool](Formalization/SelfBool.lean) interprets a shared Scott Boolean
+  at a fresh dependent motive per use. It verifies both mixed-result
+  projections and nested selection with the same constructor ticket.
+  [SelfData](Formalization/SelfData.lean) extends this protocol to arbitrary
+  constructor counts and arities, with lazy source indices, conditional
+  pattern-to-field routing and a rank-safe head observation through any
+  number of unary predecessor matches. See [notes](notes.md) for scope.
+  [TapePath](Formalization/TapePath.lean) reduces `WeakTape` exactly to
+  empty-tape forward paths from ticket origins. It proves history-independent
+  rank transport for reference calls and all-query `WeakTape` and ordered
+  returns for nullary root exchanges, including `Mixed`. Deriving the forward
+  path bounds from source checking in general remains open.
+
+  [TapeEnv](Formalization/TapeEnv.lean) proves `admittedWeak` from admission
+  and compilation alone for the Boolean-only declaration list, with arbitrary
+  libraries, higher-order applications, lets and function-valued matches.
+  `checkedWeak` retains the given table and result slot. The proof covers
+  every query, not just the ones needed to read the result. Stored fields
+  and other constructor signatures are not yet covered by this source theorem.
+
+  [Recursive](Formalization/Recursive.lean) proves general `Adequate` via
+  recursive thunk environments, and history-free pointer readback for all
+  finite source observations. Shared readback failure requires a conflict
+  along a query path of the evaluated value. Excluding those conflicts from
+  source ranks remains open.
+
+  [EliminationRank](Formalization/EliminationRank.lean) studies the source rule
+  `rank(match result) <= rank(scrutinee)`, proves rejection and expressiveness
+  results, and certifies a distributed application for the failed selector.
+  [EliminationSearch](EliminationSearch.lean) runs the bounded differential
+  experiments separately via `lake env lean --run EliminationSearch.lean`.
+  [RankedReservation](Formalization/RankedReservation.lean) refutes full-history
+  readiness at an admitted reentrant call and proves a split-history repair for
+  let-bound lambda lookup, including the actual competing demand.
+  [Closure](Formalization/Closure.lean) proves the computed application rule,
+  parameter lookup and closure environment extension under explicit readiness
+  and supplier hypotheses. It also covers applying a returned curried closure.
   [Forwarding](Formalization/Forwarding.lean) proves captured field transport
   through arbitrarily nested branch-selected callbacks, including `Callback.program`.
   [Reservation](Formalization/Reservation.lean) proves exact pending callback
