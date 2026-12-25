@@ -553,8 +553,17 @@ therefore transfers readback to the original term.
   and compilation alone for the Boolean-only declaration list, with arbitrary
   libraries, higher-order applications, lets and function-valued matches.
   `checkedWeak` retains the given table and result slot. The proof covers
-  every query, not just the ones needed to read the result. Stored fields
-  and other constructor signatures are not yet covered by this source theorem.
+  every query, not just the ones needed to read the result.
+
+  [TapeData](Formalization/TapeData.lean) and [TapeSource](Formalization/TapeSource.lean)
+  generalize the interpretation to arbitrary constructor signatures, recursive
+  layouts and function-valued fields. [TapeTree](Formalization/TapeTree.lean)
+  handles queries that enter a lambda without supplying an argument.
+  [TapeRead](Formalization/TapeRead.lean) proves `TapeData.admittedWeak`
+  from admission and successful compilation for **any result type**, including
+  exposed functions and records containing functions. `checkedWeak` retains
+  the original ranked type and table. Both cover every query and retain the
+  syntactic marking witness. `WeakTape` alone does not imply ordered returns.
 
   [Recursive](Formalization/Recursive.lean) proves general `Adequate` via
   recursive thunk environments, and history-free pointer readback for all

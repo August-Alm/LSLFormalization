@@ -186,14 +186,10 @@ theorem handler_guard {ctx : Guards} {body : Term} (fields : Guards)
     apply ih
     simpa using ok
 
-private theorem constructor_guard (ctx : Guards) (count tag arity : Nat) (valid : tag < count) :
-    Decorated ctx (constructor count tag arity) := by
-  have wrap (n : Nat) (env : Guards) (body : Term)
-      (ok : Decorated (List.replicate n (0, Zone.loc) ++ env) body) : Decorated env (lambdas n body) := by
-    simpa using handler_guard (ctx := env) (body := body) (List.replicate n (0, Zone.loc)) (by simpa using ok)
-  unfold constructor
-  apply wrap
-  apply wrap
+theorem constructor_body_guard (ctx : Guards) (count tag arity : Nat) (valid : tag < count) :
+    Decorated (List.replicate count (0, Zone.loc) ++ (List.replicate arity (0, Zone.loc) ++ ctx))
+      (((List.range arity).reverse.map fun index => Term.var (count + index) []).foldl Term.app
+        (.var (count - 1 - tag) [])) := by
   let env := List.replicate count (0, Zone.loc) ++ (List.replicate arity (0, Zone.loc) ++ ctx)
   have variableAt (i : Nat) (small : i < count + arity) : Decorated env (.var i []) := by
     refine ⟨_, .var (r := 0) (zone := .loc) ?_ (by decide)⟩
@@ -217,6 +213,13 @@ private theorem constructor_guard (ctx : Guards) (count tag arity : Nat) (valid 
       rw [zero]
       exact variableAt _ (Nat.add_lt_add_left (small i (by simp)) count)
   exact spine _ _ (variableAt _ (by omega)) (by simp)
+
+private theorem constructor_guard (ctx : Guards) (count tag arity : Nat) (valid : tag < count) :
+    Decorated ctx (constructor count tag arity) := by
+  have wrap (n : Nat) (env : Guards) (body : Term)
+      (ok : Decorated (List.replicate n (0, Zone.loc) ++ env) body) : Decorated env (lambdas n body) := by
+    simpa using handler_guard (ctx := env) (body := body) (List.replicate n (0, Zone.loc)) (by simpa using ok)
+  exact wrap _ _ _ (wrap _ _ _ (constructor_body_guard ctx count tag arity valid))
 
 private theorem fits_length {table params types ranked} (fits : FitsArgs table params types ranked) :
     types.length = ranked.length := by

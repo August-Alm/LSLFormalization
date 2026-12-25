@@ -1760,10 +1760,47 @@ interpretation by induction on compilation fuel, including imported bodies.
 
 `Route.predict` transfers safety to every checked prefix, even if the next
 history check fails. Padding and quiet suffixes cover short probes and all
-child resets. This proves `WeakTape`, not `OrderedReturns`. Extending the
-source proof to arbitrary data needs a field-indexed reply with delayed
-lookups, including recursive slots whose rank need not decrease. The current
-structural recursion on `Ranked` does not unfold a data slot into its fields.
+child resets. This proves `WeakTape`, not `OrderedReturns`.
+
+### Recursive data and all-query tape bounds
+
+[TapeData.lean](Formalization/TapeData.lean) separates negative function
+inputs from positive codomains and fields. Only inputs require recursive
+interpretation at a strictly smaller rank. The inductive `Layer` handles
+positive occurrences at the same rank; `Layer.change` and `shift` transport
+them along the weak storage bound. No unfolding depth or acyclic layout
+assumption is needed. A constructor supplies a route and, for each requesting
+ticket, a realization at the corresponding delayed argument. `view` exposes
+the reply and field routes at the computed scrutinee. `View.bind` routes a
+pattern lookup through the saved key. `View.openBranch` enters the selected
+handler, whose route can be lowered to the match result rank.
+
+[TapeSource.lean](Formalization/TapeSource.lean) proves `TapeData.fundamental`
+from `TableOK`, `Checks` and successful compilation, including imports and
+function-valued fields. `RankedCode` and `RankedChild` record the syntactic
+marking of the same code used by the interpretation, including zero-ranked
+generated slots and the actual field ranks of handler binders.
+
+[TapeTree.lean](Formalization/TapeTree.lean) separates the input prefix of a
+query from the prefix of the returned head ticket. For example, in a function
+returning an outer parameter the reply travels back through the outer binder,
+not necessarily the last lambda entered. `externalBinding` reverses the route
+to that binder with the occurrence ticket. The domain rank bounds the ticket,
+so the route must retain its rank until this reversal. A `Neutral` records
+such a head and its queryable arguments. `Neutral.applySpine` preserves old
+children and redirects new ones to the supplied arguments. When matching an
+external scrutinee those arguments are handlers: `readPatterns` introduces
+their parameters externally using the storage bound, and the elimination
+bound permits reading the branch result. No synthetic caller is required.
+
+[TapeRead.lean](Formalization/TapeRead.lean) proves `TapeData.checkedWeak`
+for any checked result type and `admittedWeak` from admission and successful
+compilation alone. `Layer.read` derives the exchange tree internally. Quiet
+suffixes either complete an exchange (possibly after padding), select a child,
+or stop at a lambda with an outside pointer. Even resets beyond the actual
+arity are covered. No evaluation, first-order output condition or successful
+history check is assumed. This does not establish `OrderedReturns` or extend
+compilation to recursive definitions.
 
 ### Remaining phases
 
