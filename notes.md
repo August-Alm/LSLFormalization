@@ -1802,6 +1802,28 @@ arity are covered. No evaluation, first-order output condition or successful
 history check is assumed. This does not establish `OrderedReturns` or extend
 compilation to recursive definitions.
 
+### Ordered returns from source ranks
+
+`StackRoute.admittedOrdered` takes only
+admission and successful compilation. A first failed return would identify a
+duplicated binder at positive argument depth. Fix that binder and project the
+history onto its occurrences. `StackRoute.ordered` excludes the conflict using
+query plans carrying this projected stack through replies and child resets.
+It does not require suspended competitors to be absent.
+
+Above the binder rank, routes preserve the projected stack and work on any
+initial stack. At equal rank a forward route can replay with a different
+stack, but its reverse need not. Ordinary parameter lookup reverses a call
+strictly above the parameter rank. In contrast, dispatch runs the scrutinee,
+answers and retraces the actual route, restoring the branch's initial stack.
+Pattern lookup then pushes the new occurrence and replays the scrutinee
+**forward**, lowering the route to the field rank before replay so that the
+result agrees at the rank required by the stored field. The elimination bound
+allows dispatch to be used at the result rank.
+
+`StackRoute.correct` discharges `Recursive.correct` for all finite source
+observations of successfully compiled admitted programs.
+
 ### Remaining phases
 
 **Phase II** studies semantic correctness for
@@ -1823,8 +1845,7 @@ constraint throughout. The following are technical obligations, not phase order:
     affine definition, accounting for label renaming, then use `Simulated.readsBack`.
 5. **Top-level polymorphism.** Extend schemes to symbolic type parameters and
     prove instantiation respects equality of entire ranked types.
-6. **Algebraic data and recursion.** Establish finite-data correctness under
-    the strengthened elimination bound before extending the result to
-    monomorphic recursive groups. Relate a pointer
+6. **Algebraic data and recursion.** Extend the proved finite-observation
+    correctness result to monomorphic recursive groups. Relate a pointer
     machine with primitive constructors and cases to the translation, especially
     the LIFO obligation for temporary branch and field exits under weak storage bounds.

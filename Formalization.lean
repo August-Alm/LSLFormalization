@@ -68,6 +68,7 @@ import Formalization.Recursive
 import Formalization.TapePath
 import Formalization.TapeEnv
 import Formalization.TapeRead
+import Formalization.StackOrder
 import Formalization.Keep
 import Formalization.Examples
 import Formalization.Preservation

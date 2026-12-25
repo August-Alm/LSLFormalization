@@ -567,9 +567,16 @@ therefore transfers readback to the original term.
 
   [Recursive](Formalization/Recursive.lean) proves general `Adequate` via
   recursive thunk environments, and history-free pointer readback for all
-  finite source observations. Shared readback failure requires a conflict
-  along a query path of the evaluated value. Excluding those conflicts from
-  source ranks remains open.
+  finite source observations.
+
+  [StackOrder](Formalization/StackOrder.lean) proves `StackRoute.admittedOrdered`:
+  admission and successful compilation imply `OrderedReturns (share term)`
+  for every query, without assuming evaluation. [StackTree](Formalization/StackTree.lean)
+  reduces conflicts to one binder's stack at a time. [StackMatch](Formalization/StackMatch.lean)
+  proves that dispatch restores that stack and field lookup can replay the
+  scrutinee even at equal rank. Combining ordering with adequacy gives
+  `StackRoute.correct`: every finite source observation reads back on the
+  shared translation. This does not prove termination or compile `recur`.
 
   [EliminationRank](Formalization/EliminationRank.lean) studies the source rule
   `rank(match result) <= rank(scrutinee)`, proves rejection and expressiveness
