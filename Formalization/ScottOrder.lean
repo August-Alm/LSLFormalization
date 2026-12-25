@@ -54,7 +54,7 @@ theorem constructor_once (count tag arity : Nat) (valid : tag < count) :
     simp [occurrences, show count - 1 - tag ≠ count + index by omega])
   simpa [indices, Function.comp_def] using proof
 
-private theorem once_sub {term sub : Term} (once : Affine.Once term) {a : Addr}
+theorem once_sub {term sub : Term} (once : Affine.Once term) {a : Addr}
     (found : term.sub a = some sub) : Affine.Once sub := by
   induction a generalizing sub with
   | nil => change some term = some sub at found; cases found; exact once

@@ -509,6 +509,29 @@ therefore transfers readback to the original term.
   [Formation](Formalization/Formation.lean) derives constructor inspection and
   indexed field requests from stored argument routes, and composes them with
   pattern elimination for child-local results.
+  [FieldEval](Formalization/FieldEval.lean) proves shared readback for nullary
+  results with repeated matches on a let-bound constructor or a function
+  parameter, delayed pattern fields, lets and computed enumeration matches.
+  `functionReadback` covers a single call with a constructor argument whose
+  fields do not refer to the called function.
+  [RepeatedCalls](Formalization/RepeatedCalls.lean) proves admission, evaluation,
+  compilation and shared readback for arbitrary trees of Boolean conditionals
+  and calls to one shared box projection, including calls in delayed fields.
+  [Worker](Formalization/Worker.lean) extends those caller trees to workers
+  inspecting the same box any positive number of times.
+  [Reentry](Formalization/Reentry.lean) proves readback for arbitrarily nested
+  callbacks reentering one shared driver and selecting a callback parameter.
+  [EvalPrefix](Formalization/EvalPrefix.lean) derives binder-stack crossings
+  from lazy source evaluation, including repeated captured inspections.
+  [EvalReadback](Formalization/EvalReadback.lean) proves shared graph readback
+  for covered nullary results and `Correct` for enumeration expressions.
+  [Reinstatement](Formalization/Reinstatement.lean) reverses successful pointer
+  routes up to per-binder stack equality, derives one-way selector certificates
+  and verifies overlapping uses in the shared callback.
+  [CallOrigins](Formalization/CallOrigins.lean) tracks origins on either side
+  of a callback ticket and proves routing through nested forwarding calls.
+  [Provenance](Formalization/Provenance.lean) allows same-rank returns from
+  disjoint lexical regions and proves a captured Boolean example.
   [RankReturn](Formalization/RankReturn.lean) weakens locality to the ranks
   being popped and verifies an admitted nonlocal return through a boxed function.
   [Callback](Formalization/Callback.lean) proves that even the tie-aware exclusion

@@ -71,7 +71,7 @@ theorem Checkpoints.ordered {t} (checks : Checkpoints t) : OrderedReturns t := b
 def SameStacks (t : Term) (left right : List Addr) : Prop :=
   ∀ b, boundBy t b left = boundBy t b right
 
-private theorem pop_view {t a hist o rest} (pop : popNewest t a hist = some (o, rest)) :
+theorem pop_view {t a hist o rest} (pop : popNewest t a hist = some (o, rest)) :
     boundBy t a hist = o :: boundBy t a rest ∧
     ∀ b, b ≠ a → boundBy t b rest = boundBy t b hist := by
   induction hist generalizing rest with

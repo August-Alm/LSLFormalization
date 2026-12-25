@@ -249,7 +249,7 @@ theorem field {t : Term} {root count tag} {before after : List Term} {value size
       (info.emit (ask before.length (request ⟨occ, saved⟩ output))))
   simp [popNewest, outside, hit, ask, pushed]
 
-private theorem skip {t binderAddr occ} (hit : binderOf t occ = some binderAddr)
+theorem skip {t binderAddr occ} (hit : binderOf t occ = some binderAddr)
     (prefixes rest : List Addr) (clear : ∀ addr ∈ prefixes, binderOf t addr ≠ some binderAddr) :
     popNewest t binderAddr (prefixes ++ occ :: rest) = some (occ, prefixes ++ rest) := by
   induction prefixes with
@@ -349,7 +349,7 @@ theorem inspection {t : Term} {root count tag size} {values : List Term}
       (join (ascend t _ values.length port) (path.up port))
     simp [popNewest, hit, ask]
 
-private theorem compiled {decls : List DataDecl} {family decl tag types params fields library group fuel term}
+theorem compiled {decls : List DataDecl} {family decl tag types params fields library group fuel term}
     (lookup : decls[family]? = some decl) (layout : decl.constructors[tag]? = some types)
     (built : compile decls library (fuel + 1) group (.con family params tag fields) = some term) :
     ∃ values, fields.mapM (compile decls library fuel group) = some values ∧
@@ -445,7 +445,7 @@ theorem sourceField {decls : List DataDecl} {family decl tag types library group
 
 def selector (call : Addr) (tag : Nat) := fnAt (.fn :: call) tag
 
-private theorem separate (call : Addr) (tag size index later : Nat) :
+theorem separate (call : Addr) (tag size index later : Nat) :
     handler (selector call tag) tag size ≠ bodyAt index (.arg :: call) ∧
     ¬ armAt (selector call tag) later <:+ bodyAt index (.arg :: call) := by
   have depth : argDepth (handler (selector call tag) tag size) = argDepth call := by

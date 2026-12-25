@@ -1016,6 +1016,290 @@ checks the step-13, 27 and 35 states. No source admission rule changed.
 The general obligation is to derive the returned prefix shape and control
 same-rank nonlocal entries from source semantics, not to order all tape roots.
 
+### Same-rank lexical provenance
+
+`directPatternFrom` protects each of the two pending pops independently.
+For a tied entry, either its binder is child-local as before, or its
+occurrence lies outside the protected binder's subtree. The second case
+works because a binder address is a suffix of every occurrence it binds.
+`RankLocal.provenance` recovers the previous rule. Certificates compose
+over concatenated prefixes and can come from a list of disjoint regions.
+
+At an application, `FromArgument.protect` clears every binder on the
+function side for any prefix originating on the argument side. `caller`
+uses that fact to return through the captured parameter itself. In
+`let x = true in match Box x with Box f -> f`, the returned Boolean
+continuation occurrence survives the parameter, generated slot and pattern
+pops. `SameRank.strict` shows why binder locality fails. The source Boolean
+and field have rank zero; assigning zero to the generated continuation is
+a choice, not an equality forced by source typing. The sibling proof does
+not depend on that choice.
+
+`returned_visit` counts occurrences: if a run preserves its starting
+history as a suffix, every address in the added prefix was visited during
+the run, even if already present in the suffix. `Provenance.of_visits`
+therefore permits a proof by confinement of visits. This is sufficient,
+not necessary: a temporary visit can be popped before return. Neither
+the suffix shape nor confinement for general higher-order calls follows
+from this argument. No new source restriction is imposed.
+
+### Higher-order calls: the ticket can move
+
+Consider `let f = (fun z -> z) in f e`. The call pushes the occurrence
+of `f`. Looking up `z` temporarily removes that occurrence to visit `e`.
+On the way back the machine visits `f` again, reinstalling its occurrence
+above the result of `e`. In newest-first order, with `H` the incoming
+history and `R` the entries returned by `e`, the relevant histories are:
+
+```text
+f :: H                  callback entry
+z :: H                  argument entry
+R ++ z :: H             argument return
+f :: (R ++ z :: H)      reinstated call
+f :: (R ++ H)           callback return
+R ++ H                  caller return
+```
+
+The result can be inside the function subtree that binds `f`. Requiring
+all of `R` to be outside that subtree would reject this case. The pop of
+`f` never examines `R`; only the pop of `z` needs to skip it.
+
+`Returns.callback` accepts a returned history `A ++ f :: (B ++ H)`.
+Only the regions of `A` must be disjoint from the binder. Both sets of
+origins propagate to the caller, in the order `A ++ B`. This also covers
+the ordinary captured return with empty `B`. `Returns.parameter` proves
+the lookup and reinstatement for any occurrence bound by the callback
+parameter, with arbitrary body and correctly sized saved log, at the
+specific call site `(fun f -> f e) callback`. The argument route must
+preserve the active ticket and supply regions clear of the parameter.
+
+`Forward.nested` composes identity forwarding at arbitrary depth around
+any leaf route whose result regions are inside the leaf. `Forward.admitted`,
+`compiled` and `routed` instantiate the source family starting at `true`,
+with arbitrary ambient tape, log and history. These wrappers are affine;
+they exercise ticket movement but not rivalry between distinct uses.
+The general split is a sufficient contract, not yet inferred from ranking.
+For repeated calls the next obligation is to track which pending occurrence
+is reinstated when several uses of the same binder are live.
+
+### Reinstatement with live rivals
+
+In `Callback.program` it is the worker that is shared. Its parameter `g`
+receives different functions in the two invocations. Write `G` for the
+outer occurrence of `g` and `I` for the inner one. The two-question query
+has the following newest-first projections (`Callback.Repeated`):
+
+| step | binder | stack |
+| --- | --- | --- |
+| 116 | g | I, G |
+| 144 | g | G |
+| 145 | g | empty |
+| 149 | d | outer, inner |
+| 178 | g | empty |
+| 179 | g | G |
+| 199 | g | I, G |
+
+The middle exchange needs only three active history entries. It restores
+`G` above any older `g` stack, without requiring the rival `d` entry in
+the active history. The inner route at 115 needs just the worker occurrence
+and one question. It returns the worker and identity occurrences, and a
+pointer instead of the question. At 198 these two occurrences are separated
+by unrelated entries. `actual` derives the reverse route from the forward
+one with the Boolean answer underneath, leaving `G` as the next `g` entry.
+The step-198 input is still obtained from the concrete run.
+
+`Reinstatement.reverseRun` applies to any successful finite pointer path
+starting at an existing syntax node with a sized log and live exits.
+Flip the endpoint direction and run back: per-binder histories are recovered
+exactly. A reversed pop pushes the occurrence in front of unrelated entries,
+so equality of the global history would be too strong. `reinstate` also
+allows a new tape suffix and an independent older history, provided each
+final active binder stack is a prefix of its actual stack. `Matches.cons`
+checks tickets individually; `Matches.provenance` handles fresh entries
+above the active list. Entries below need no exclusion, even at the same
+binder. The active log itself is not an arbitrary frame.
+
+`Environment.casesReinstated` uses this theorem for a compiled source match
+of any tag and arity. A forward selector certificate and a branch route
+returning the required interface suffice; no separate backward selector
+proof is needed. This does not derive the forward path or the branch's
+stack alignment from source ranks. In particular the theorem does not
+turn a failed or parted path into a successful one.
+
+### Deriving stack prefixes from evaluation
+
+The head occurrence of a generated Scott constructor belongs to a lambda
+with a single syntactic occurrence. This is a property of the generated
+subterm, not of the surrounding program. For any such occurrence `o`,
+`Solo.cross` proves that `fresh ++ o :: older` and `o :: (fresh ++ older)`
+have identical projections at every binder. Even another visit to `o`
+is harmless: the two projected entries are identical. This is strictly
+more useful for repeated inspections than requiring disjoint binders.
+
+`EvalPrefix.forceResult` inducts on the actual call-by-name `force`
+derivation, given successful compilation and an environment relating
+delayed variables to their applied lambdas. `Observes` supplies a single
+constructor occurrence and both directions of inspection, for arbitrary
+tape/history and a log of the lexical length. `Pass` allows reordering
+only across different binders. At a match the branch returns its own
+head above the selector; `Solo.swap` derives the required alignment for
+the reverse selector. At a variable the same argument restores the
+pending lookup. No branch alignment or dynamic rank bound is assumed.
+
+`Covered` describes the evaluation paths handled: constructor formation
+(any field arity), variables, lets, immediate lambda applications, expanded
+references, and matches selecting nullary constructors. Only demanded
+thunks and selected arms need coverage. `EvalPrefix.readback` proves
+`ReadsBack (share term)` for a covered nullary result. A shorter successful
+token query would leave extra trailing questions on the full answer,
+which ends in a pointer. Thus minimality needs neither general beta
+adequacy nor `OrderedReturns` for all possible queries.
+
+`EvalPrefix.enumCorrect` derives the ordinary `Correct` statement from
+`EnumTerm` syntax alone: nullary constructors, variables, lets, direct
+lambda applications and arbitrary nested matches in this fragment.
+The proof allows duplication, including `let x = flag in if x then x
+else x` where both inspections select the same generated occurrence.
+The route argument is rank-independent here. `EnumTerm` is a theorem
+domain, not a new admission test. The full ranked language still needs
+field environments for non-nullary patterns, arbitrary computed functions
+and their shared callbacks, and recursive readback of stored fields.
+
+### Pattern fields in evaluation
+
+`EvalPrefix.Fields.fragmentReadback` proves shared graph readback for a
+successful nullary source result and compilation. Its syntax induction is
+separate from `forceResult`; neither theorem needs ranking in its fragment.
+`Fragment` includes variables, constructors, lets, matches on explicit
+constructors of arbitrary arity, and computed tests of enumeration families.
+It describes proof coverage, not a new surface restriction.
+
+`View` fixes the active log and allows extra history above a required suffix.
+`Fields.fieldEnv` relates the evaluator's reversed delayed fields to the
+compiled arguments. Branch index `i` selects field `arity - 1 - i` and skips
+`i` later arguments. A demand saves the log entries crossed since binding;
+the child receives the generated slot exit containing the pattern request.
+The two pops are transported by per-binder equality. Unique constructor
+occurrences can cross other entries, so the same field may be tested and
+returned, even under another handler. Outer bindings survive the new lambdas.
+No evaluation of unused fields is needed.
+
+`RepeatedField.verified` uses this induction for both Boolean inputs to
+`let b = flag in match Box b with Box x -> if x then x else x`.
+
+### Field requests through lookup
+
+`Fields.letMatch` and `Fragment.letMatch` cover `let d = C args in match d
+with ...` for arbitrary tags and arities. `FieldLink.lookup` transports both
+inspection and field demand to the same physical constructor. The pending
+lookup binds at a function edge, unlike a pattern binder at an argument or
+body edge. Their entries can therefore exchange places without changing any
+binder stack. The unique constructor ticket crosses both. `Fields.linkedEnv`
+uses the constructor's captured environment for the delayed children and the
+branch environment for outer references. The direct case uses the identity link.
+
+`RepeatedField.lookupVerified` proves shared readback for both inputs of
+`let b = flag in let d = Box b in match d with Box x -> if x then x else x`.
+
+### Repeated matches on one binding
+
+`Fields.repeatedReadback` covers a let-bound constructor followed by a tree
+of inspections of that binding. `Repeated.inspect` shifts the variable index
+by the selected constructor's declared arity; `Repeated.finish` permits any
+`Fragment` leaf, including references to earlier patterns. `Shared.enter`
+proves that the same delayed constructor and compiled argument are still
+available. Each handler adds one saved exit even when it introduces zero
+fields. The captured environment retains its original log and compilation
+budget. The proof does not require distinct constructor tickets on reentry.
+
+`RepeatedField.nested flag depth` performs one initial box match and `depth`
+further matches, then returns the first field. `nestedCompiles` proves
+compilation with `depth + 3` fuel; `nestedVerified` derives shared readback
+for both Boolean inputs and any successful compilation. Depth one is the
+match body of `EqualRank.program` with a direct data binding, not its
+surrounding call through a function variable.
+
+### Transport through a function parameter
+
+`Fields.functionReadback` handles `let f = fun d -> body in f (C args)`.
+The body may inspect `d` repeatedly using `Repeated`; its leaves and the
+argument fields use `Fragment`. `Avoids decls 0` checks syntactically that
+the fields do not mention `f`, shifting the index through lets and pattern
+binders. `Avoids.compiled` turns that check into zero uses in the compiled
+argument, so the function occurrence is unique. This is proof coverage,
+not a change to ranking or a requirement that the data parameter be affine.
+
+`Pass.parameter` removes the pending function use while visiting the
+argument, then reinstates it before returning to the parameter. `Portal`
+and `Reserve` track the histories on the two sides. The actual argument
+retains the caller's environment; the body extends the closure's environment.
+The same `Shared.enter` proof works for either a let or a parameter.
+
+`RepeatedField.appliedCompiles` gives compilation fuel `depth + 4` and
+`appliedVerified` proves readback after `depth + 1` inspections for both
+Boolean inputs. `equalRankReadback` applies this to `EqualRank.plain` using
+only `EqualRank.compiled`, without the prior fixed graph run.
+
+### Repeated invocation of one function
+
+`RepeatedCalls` proves `Calls.Tree.correct` for the following grammar:
+
+```text
+let f d = match d with Box x -> x
+expr ::= true | false | f (Box expr) | if expr then expr else expr
+```
+
+`Tree.admitted`, `Tree.evaluates`, `Tree.compiled` and `Tree.readback` are
+unconditional. The concrete compiled term binds one worker outside the
+entire tree. `nestedUses` counts exactly one reference per nesting level;
+the field is demanded at every level. A selector and its chosen branch can
+also invoke the worker at different sites with different arguments.
+
+`Reserve.caller` cannot simply drop `Solo`: an arbitrary prefix above the
+required suffix could begin with a different use of the same binder.
+Instead `Pass.invokeAt` installs the current use above the incoming history.
+`Portal.inspectAt` and `Calls.project` compose at that exact history.
+`Pass.parameterAt` removes the use during the argument request, restores
+the caller's saved log, and reinstates the use above the returning history.
+Only the unique returned constructor head must commute across field entries.
+Older calls are unrestricted; this does not allow a different caller to
+jump ahead of the current one. No surface ranking rule changes.
+
+### Repeated inspections and higher-order reentry
+
+`Tree.viewWith` factors the caller induction through `Projects`. In `Worker`,
+`projects` proves that contract for a worker performing `depth + 1` matches
+on the same parameter and returning the newest field. `Focus` keeps the
+active caller above the older history. Each intermediate handler can move
+its unique constructor ticket past the caller; the final field request
+uses the actual ticket, not an arbitrary replacement. `Worker.admitted`,
+`compiled`, `evaluates`, `readback` and `correct` cover independent worker
+depth and caller trees. Unlike the single-call `RepeatedField` example,
+this worker does not select the oldest field.
+
+`Reentry` studies a separate higher-order family, for example:
+
+```text
+let f g = g b in f (fun x -> f (fun y -> x))
+```
+
+`Reentry.invoke` changes from the pending use of `f` to that of `g` when
+entering a supplied lambda. `fetch` reinstates the selected invocation
+while serving a callback parameter. At the supplied argument the active
+log starts with the parameter then the driver exit, whereas history starts
+with the driver then the parameter occurrence. `Available` records the
+lexical site and depth for each argument. `uses` counts the distinct driver
+references. `compiled`, `evaluates` and `readback` hold for either Boolean,
+any positive number of calls and any in-scope parameter index. All calls
+supply the same Boolean; the proof tracks the actual binder and saved log.
+
+`Reentry.admitted` covers index zero (the newest parameter). In the shown
+ranking a nested function argument hides previous local Booleans; the
+broader readback theorem does not assert admission for captures. The
+driver has one use of `g`. The two branch-specific uses of `g` in
+`Callback.program`, combined with different box arguments, remain outside
+this induction. Neither family adds surface-language restrictions.
+
 ### Remaining phases
 
 **Phase II** studies semantic correctness for

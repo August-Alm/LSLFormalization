@@ -197,7 +197,7 @@ theorem ordered_of_separated {t : Term} (sep : SeparatedQueries t) : OrderedRetu
 def PState.Balanced (t : Term) (s : PState) : Prop :=
   s.hist.Perm ((s.live.map Exit.occ).filter fun o => (binderOf t o).isSome)
 
-private theorem pop_perm {t b hist o rest} (pop : popNewest t b hist = some (o, rest)) :
+theorem pop_perm {t b hist o rest} (pop : popNewest t b hist = some (o, rest)) :
     hist.Perm (o :: rest) ∧ binderOf t o = some b := by
   induction hist generalizing rest with
   | nil => cases pop
@@ -395,11 +395,12 @@ private theorem bound_occurrence {t : Term} {o b : Addr} (bound : binderOf t o =
     · cases bound
   · cases bound
 
-theorem ReturnConflict.duplicated {t s b expected actual}
-    (conflict : ReturnConflict t s b expected actual) :
+theorem distinct_bound_many {t b expected actual}
+    (left : binderOf t expected = some b) (right : binderOf t actual = some b)
+    (different : actual ≠ expected) :
     ∃ ann body, t.sub b = some (.lam ann body) ∧ 2 ≤ occurrences 0 body := by
-  obtain ⟨ann, body, path, found, first⟩ := bound_occurrence conflict.expectedBound
-  obtain ⟨other, inner, secondPath, also, second⟩ := bound_occurrence conflict.actualBound
+  obtain ⟨ann, body, path, found, first⟩ := bound_occurrence left
+  obtain ⟨other, inner, secondPath, also, second⟩ := bound_occurrence right
   rw [found] at also
   cases also
   refine ⟨ann, body, found, ?_⟩
@@ -410,8 +411,13 @@ theorem ReturnConflict.duplicated {t s b expected actual}
     cases rest with
     | nil =>
       simp [eq] at first second
-      exact False.elim (conflict.different (congrArg Prod.fst (second.trans first.symm)))
+      exact False.elim (different (congrArg Prod.fst (second.trans first.symm)))
     | cons => simp
+
+theorem ReturnConflict.duplicated {t s b expected actual}
+    (conflict : ReturnConflict t s b expected actual) :
+    ∃ ann body, t.sub b = some (.lam ann body) ∧ 2 ≤ occurrences 0 body :=
+  distinct_bound_many conflict.expectedBound conflict.actualBound conflict.different
 
 private theorem share_erases (t : Term) (env : List (Nat × Nat)) (seen : List Nat) (next : Nat) :
     erase (shareAux t env seen next).1 = erase t := by
@@ -474,6 +480,9 @@ theorem ordered_erase {t u : Term} (eq : erase t = erase u) (order : OrderedRetu
     OrderedReturns u := by
   intro U H point n state run bad
   exact order U H (point_erase eq.symm point) n state (reach_erase eq.symm run) ((pstep_erase eq state).trans bad)
+
+theorem reach_share {t : Term} {s last} (path : PReach t s last) : PReach (share t) s last :=
+  reach_erase (show erase (share t) = erase t from share_erases t [] [] 0).symm path
 
 theorem ordered_share_iff (t : Term) : OrderedReturns (share t) ↔ OrderedReturns t :=
   let eq : erase (share t) = erase t := share_erases t [] [] 0
