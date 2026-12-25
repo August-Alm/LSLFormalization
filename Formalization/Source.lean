@@ -1,4 +1,4 @@
-import Formalization.LSL
+import Formalization.Target
 
 /-!
 # Source calculus: finite certificates for ranked instances
@@ -72,15 +72,6 @@ def TableOK (decls : List DataDecl) (table : Table) : Prop :=
     decl.arity = layout.args.length ∧ (∀ arg ∈ layout.args, Valid table arg) ∧
     PairwiseOn (FitsArgs table layout.args) decl.constructors layout.fields ∧ Stored table layout
 
-theorem no_negative_self {table : Table} {slot : Nat} {layout : Layout}
-    (found : table[slot]? = some layout) (stored : Stored table layout)
-    {fields} (ctor : fields ∈ layout.fields) {result extra} :
-    Ranked.arr (.data slot) result extra ∉ fields := by
-  intro mem
-  have bound := stored fields ctor _ mem
-  simp [rank, found] at bound
-  omega
-
 inductive Expr where
   | var (index : Nat)
   | ref (group member : Nat) (args : List Ty)
@@ -101,6 +92,7 @@ structure Group where
   members : List Definition
 
 abbrev Imports := Nat → Nat → List Ranked → Ranked → Prop
+
 abbrev Context := List (Ranked × Zone)
 
 structure Scope where
@@ -178,34 +170,5 @@ def exports (table : Table) : List Group → Imports
 def Admits (decls : List DataDecl) (library : List Group) (main : Expr) (result : Ty) : Prop :=
   ∃ table ty, TableOK decls table ∧ Fits table [] result ty ∧
     Checks ⟨table, [], [], exports table library⟩ false [] main ty
-
-theorem recursive_unique {scope mode ctx mode' ctx' member a b}
-    (left : Checks scope mode ctx (.recur member) a)
-  (right : Checks scope mode' ctx' (.recur member) b) : a = b := by
-  cases left with
-  | recur first =>
-    cases right with
-    | recur second => exact Option.some.inj (first.symm.trans second)
-
-theorem variable_unique {scope mode ctx index a b}
-    (left : Checks scope mode ctx (.var index) a)
-    (right : Checks scope mode ctx (.var index) b) : a = b := by
-  cases left with
-  | var first _ =>
-    cases right with
-    | var second _ => exact congrArg Prod.fst (Option.some.inj (first.symm.trans second))
-
-theorem bind_iff {scope mode ctx ann value body result} :
-    Checks scope mode ctx (.bind ann value body) result ↔
-    Checks scope mode ctx (.app (.lam ann body) value) result := by
-  constructor
-  · intro typed
-    cases typed with
-    | bind fits arg rest => exact .app (.lam (extra := 0) fits rest) arg
-  · intro typed
-    cases typed with
-    | app fn arg =>
-      cases fn with
-      | lam fits rest => exact .bind fits arg rest
 
 end LSL.Source

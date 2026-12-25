@@ -132,23 +132,11 @@ theorem sized_step {t : Term} {s s' : PState} (size : s.Sized t) (step : pstep t
     · cases bound
   · cases bound
 
-def SeparatedQueries (t : Term) : Prop :=
-  ∀ U H, OutputPoint t U H → ∀ n s,
-    PReach t ⟨.down [], U ++ List.replicate n .q, [], H⟩ s → s.Separated t
-
 private theorem sized_reach {t : Term} {s s' : PState} (run : PReach t s s') :
     s.Sized t → s'.Sized t := by
   induction run with
   | refl => exact id
   | head step _ ih => exact fun size => ih (sized_step size step)
-
-private theorem separated_reach {t : Term} {s s' : PState} (run : PReach t s s') :
-    Agree t s → (∀ u, PReach t s u → u.Separated t) → Agree t s' := by
-  induction run with
-  | refl => exact fun agree _ => agree
-  | head step _ ih =>
-    intro agree sep
-    exact ih ((separated_step agree (sep _ .refl)).2 _ step) fun u reach => sep u (.head step reach)
 
 theorem child_live (W : List Item) (e : Exit) (m i n : Nat) (H : List Addr) :
     (PState.mk (.down []) ((W ++ .p e :: (List.replicate i .q ++ [.p .outside])) ++
@@ -173,26 +161,6 @@ theorem point_sized {t U H} (point : OutputPoint t U H) (n : Nat) :
     rcases List.mem_cons.mp mem with rfl | old
     · simp [Exit.Sized, binderOf_outside]
     · exact size.2 entry old
-
-theorem point_agree {t U H} (sep : SeparatedQueries t) (point : OutputPoint t U H) (n : Nat) :
-    Agree t ⟨.down [], U ++ List.replicate n .q, [], H⟩ := by
-  induction point generalizing n with
-  | root => exact agree_first t n
-  | @arg U H j state W e m i H' previous run done _ ih =>
-    have agree := separated_reach run (ih j) (sep U H previous j)
-    have size := sized_reach run (point_sized previous j)
-    obtain ⟨pos, tape, log, hist⟩ := state
-    obtain ⟨rfl, rfl, rfl⟩ := pstep_done done
-    have empty : log = [] := List.eq_nil_of_length_eq_zero size.1
-    subst log
-    intro b
-    rw [child_live W e m, List.map_cons, boundBy_cons_ne (by simp [binderOf_outside])]
-    exact agree b
-
-theorem ordered_of_separated {t : Term} (sep : SeparatedQueries t) : OrderedReturns t := by
-  intro U H point n state run
-  have localSep := sep U H point n
-  exact (separated_step (separated_reach run (point_agree sep point n) localSep) (localSep state run)).1
 
 def PState.Balanced (t : Term) (s : PState) : Prop :=
   s.hist.Perm ((s.live.map Exit.occ).filter fun o => (binderOf t o).isSome)
@@ -364,17 +332,6 @@ theorem parted_conflict {t U H n s} (point : OutputPoint t U H)
               simp [pstep, sub, bound, pop, same] at bad
             · simp [pstep, sub, bound] at bad
 
-theorem ordered_of_unique_live {t : Term}
-    (unique : ∀ U H, OutputPoint t U H → ∀ n s,
-      PReach t ⟨.down [], U ++ List.replicate n .q, [], H⟩ s → ∀ b expected actual,
-      s.pos = .down b → expected ∈ s.live.map Exit.occ → actual ∈ s.live.map Exit.occ →
-      binderOf t expected = some b → binderOf t actual = some b → actual = expected) :
-    OrderedReturns t := by
-  intro U H point n s run bad
-  obtain ⟨b, expected, actual, conflict⟩ := parted_conflict point run bad
-  exact conflict.different (unique U H point n s run b expected actual conflict.returning
-    conflict.expectedLive conflict.actualLive conflict.expectedBound conflict.actualBound)
-
 private theorem occs_length (term : Term) (i : Nat) (a : Addr) :
     (occs term i a).length = occurrences i term := by
   induction term generalizing i a with
@@ -413,11 +370,6 @@ theorem distinct_bound_many {t b expected actual}
       simp [eq] at first second
       exact False.elim (different (congrArg Prod.fst (second.trans first.symm)))
     | cons => simp
-
-theorem ReturnConflict.duplicated {t s b expected actual}
-    (conflict : ReturnConflict t s b expected actual) :
-    ∃ ann body, t.sub b = some (.lam ann body) ∧ 2 ≤ occurrences 0 body :=
-  distinct_bound_many conflict.expectedBound conflict.actualBound conflict.different
 
 private theorem share_erases (t : Term) (env : List (Nat × Nat)) (seen : List Nat) (next : Nat) :
     erase (shareAux t env seen next).1 = erase t := by
@@ -480,9 +432,6 @@ theorem ordered_erase {t u : Term} (eq : erase t = erase u) (order : OrderedRetu
     OrderedReturns u := by
   intro U H point n state run bad
   exact order U H (point_erase eq.symm point) n state (reach_erase eq.symm run) ((pstep_erase eq state).trans bad)
-
-theorem reach_share {t : Term} {s last} (path : PReach t s last) : PReach (share t) s last :=
-  reach_erase (show erase (share t) = erase t from share_erases t [] [] 0).symm path
 
 theorem ordered_share_iff (t : Term) : OrderedReturns (share t) ↔ OrderedReturns t :=
   let eq : erase (share t) = erase t := share_erases t [] [] 0

@@ -20,7 +20,7 @@ theorem dispatch (form : Form term mark table slot target layout tag types args)
   have answer := form.answer (level := level) (log := captured)
   rw [← count, ← form.size] at answer
   have low : Small term mark level (.p form.key :: TapeData.qs types.length) := by
-    simpa [Small, SelfBool.Bounded, tapeExits, TapeData.qs, tapeExits_replicate] using form.low (level := level)
+    simpa [Small, TapeBound.Bounded, tapeExits, TapeData.qs, tapeExits_replicate] using form.low (level := level)
   have back := (TapeData.partialAt (mark := mark) (level := level) (log := log) node width).reverse.extend _ low
   have finish := back.join ((TapeEnv.redirect.extend _ smallQ).join (TapeData.through handler).2)
   have loop (history : Stack) (eq : AgreeAt focus (rank table (.data slot)) input history) :
@@ -60,12 +60,12 @@ theorem pattern (form : Form term mark table slot target layout tag types args)
   have back := (TapeData.through (mark := mark) (level := level) (log := form.key :: log) handler).2.reverse.extend _ small
   have request : Small term mark level (.p form.key :: (TapeData.qs index ++ [.p ticket])) := by
     have zero := form.low (level := level)
-    simp [Small, SelfBool.Bounded, TapeData.qs, tapeExits, tapeExits_append, tapeExits_replicate] at small zero ⊢
+    simp [Small, TapeBound.Bounded, TapeData.qs, tapeExits, tapeExits_append, tapeExits_replicate] at small zero ⊢
     exact ⟨small, zero⟩
   have send := (TapeData.partialAt (mark := mark) (level := level) (log := log) node width).extend _ request
   have turn := (TapeEnv.redirect (term := term) (mark := mark) (level := level) (ticket := form.key)
     (site := fnAt root later) (log := log)).reverse.extend (TapeData.qs index ++ [.p ticket]) (by
-      simpa [Small, SelfBool.Bounded, TapeData.qs, tapeExits_append, tapeExits_replicate] using small)
+      simpa [Small, TapeBound.Bounded, TapeData.qs, tapeExits_append, tapeExits_replicate] using small)
   obtain ⟨result, same, replay⟩ := (path.lowerTo (form.bound entry)).again
     (other := focus.push (bodyAt index (armAt root later)) occ other)
     (fun higher => (change higher).trans (pushAgree domain higher))

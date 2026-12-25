@@ -1,22 +1,5 @@
 import Formalization.BetaStep
 
-/-!
-# Readback with the pointer machine, along a reduction
-
-`QReads` is readback with the pointer machine, stated so that it can be carried backwards
-along a beta step with the simulation of `BetaStep.lean`:
-
-* a variable is resolved by the sides of the tape, as in `Reads`, because two exits of the
-  reduct can stand for the same exit of the term;
-* for a smaller number of lambdas the machine must stop with an empty tape, because that is
-  the only way of stopping that the simulation carries over;
-* in the ranked specialization `QReads = QueryReads true`, the head variable has
-  a type with at least as many arguments as the head is applied to. `QueryReads false`
-  omits that evidence for untyped targets, without changing any machine transition.
-
-`qreads_steps`: what a reduct reads back as, the term reads back as.
--/
-
 namespace LSL
 
 /-- The machine gets from `s` to `s'`. -/
@@ -59,13 +42,9 @@ inductive QueryReads (typed : Bool) (t : Term) : List Frame → List Item → Tm
         QueryReads typed t (⟨U.map Item.side, n⟩ :: anc) (childTape V l e i) a) →
       QueryReads typed t anc U (Tm.lams n (Tm.apps (.var x) args))
 
-abbrev QReads := QueryReads true
-
 theorem childTape_sides (V : List Item) (l : Nat) (e : Exit) (i : Nat) :
     (childTape V l e i).map Item.side = childAddr (V.map Item.side) l i := by
   simp [childTape, childAddr, Item.side]
-
-/-! ## A beta step -/
 
 theorem fa2_split {α β : Type} {R : α → β → Prop} : ∀ {l₁ l₃ : List α} {l : List β},
     List.Forall₂ R (l₁ ++ l₃) l →
@@ -154,8 +133,6 @@ theorem qreads_beta {typed} (h : Redex t r A M N t') {anc : List Frame} {U' : Li
           (.cons (.p he) (fa2_append (itemSim_qs i) (.cons (.p .dummy) .nil))))
 
 end
-
-/-! ## A reduction -/
 
 /-- A step contracts a redex at some address. -/
 theorem redex_of_step {t t' : Term} (h : Step t t') : ∃ r A M N, Redex t r A M N t' := by

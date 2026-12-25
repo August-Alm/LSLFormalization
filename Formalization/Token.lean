@@ -1,4 +1,4 @@
-import Formalization.LSL
+import Formalization.Target
 
 /-!
 # Context semantics: the token machine
@@ -47,8 +47,6 @@ def occs : Term → Nat → Addr → List (Addr × Path)
   | .lam _ t, i, a => occs t (i + 1) (.body :: a)
   | .app t u, i, a => occs t i (.fn :: a) ++ occs u i (.arg :: a)
 
-/-! ## Stacks -/
-
 abbrev Stacks := Label → List Side
 
 def Stacks.empty : Stacks := fun _ => []
@@ -73,8 +71,6 @@ def popPath (S : Stacks) : Path → Option Stacks
 /-- The occurrence that the stacks select, and the stacks after the fans have been passed. -/
 def select (S : Stacks) (os : List (Addr × Path)) : Option (Addr × Stacks) :=
   os.findSome? fun (a, π) => (popPath S π.reverse).map fun S' => (a, S')
-
-/-! ## The machine -/
 
 /-- Where the token is: about to enter a subterm from above, or leaving it upwards. -/
 inductive Pos where
@@ -159,43 +155,5 @@ theorem sem_root {t : Term} {D : Stacks} {T : List Side} {out : Output} :
     exact ⟨n, hn⟩
   · rintro ⟨n, hn⟩
     exact ⟨_, n, rfl, hn⟩
-
-/-! ## A runner that tells stuck from out of steps -/
-
-/-- Like `run`, but `some none` means the token got stuck and `none` that the steps ran out. -/
-def eval : Nat → Term → State → Option (Option Output)
-  | 0, _, _ => none
-  | n + 1, t, s =>
-    match step t s with
-    | .next s' => eval n t s'
-    | .done out => some (some out)
-    | .stuck => some none
-
-theorem eval_out (t : Term) : ∀ (n : Nat) (s : State) (out : Output),
-    eval n t s = some (some out) → run n t s = some out
-  | 0, _, _, h => by simp [eval] at h
-  | n + 1, s, out, h => by
-    simp only [eval] at h
-    simp only [run]
-    cases hs : step t s with
-    | next s' =>
-      simp only [hs] at h ⊢
-      exact eval_out t n s' out h
-    | done o => simpa [hs] using h
-    | stuck => simp [hs] at h
-
-theorem eval_stuck (t : Term) : ∀ (n : Nat) (s : State),
-    eval n t s = some none → ∀ m : Nat, run m t s = none
-  | 0, _, h, _ => by simp [eval] at h
-  | _ + 1, _, _, 0 => rfl
-  | n + 1, s, h, m + 1 => by
-    simp only [eval] at h
-    simp only [run]
-    cases hs : step t s with
-    | next s' =>
-      simp only [hs] at h ⊢
-      exact eval_stuck t n s' h m
-    | done o => simp [hs] at h
-    | stuck => rfl
 
 end LSL

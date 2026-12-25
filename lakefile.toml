@@ -1,14 +1,6 @@
 name = "Formalization"
 version = "0.1.0"
-defaultTargets = ["formalization"]
+defaultTargets = ["Formalization"]
 
 [[lean_lib]]
 name = "Formalization"
-
-[[lean_exe]]
-name = "formalization"
-root = "Main"
-
-[[lean_exe]]
-name = "experiments"
-root = "Experiments"

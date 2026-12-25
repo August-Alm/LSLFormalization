@@ -1,4 +1,4 @@
-import Formalization.LSL
+import Formalization.Target
 
 /-!
 # The initial sharing of a plain term

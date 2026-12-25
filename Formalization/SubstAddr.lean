@@ -1,20 +1,5 @@
 import Formalization.PointerReadback
 
-/-!
-# Addresses in a reduct
-
-For the redex `(λ M) N` at the address `r` of `t` and its reduct `t'` (`Redex`), the subterm
-of `t'` at an address is given in terms of `t`:
-
-* outside the redex, it is of the same kind as in `t` (`Redex.kind_outside`);
-* at the address `e` of `M`, it is the subterm of `M` with `N` substituted (`Redex.sub_body'`);
-* at the address `n` in the copy of `N` at the occurrence `e` of the variable, it is the
-  subterm of `N`, shifted (`Redex.sub_copy'`).
-
-This is the first part of the proof that the pointer machine on `t` follows the machine on
-`t'`. The simulation itself is not proved yet; it is tested by `checkRun`.
--/
-
 namespace LSL
 
 /-- The number of lambdas on the way to the address. -/
@@ -29,9 +14,6 @@ def bodies (e : Addr) : Nat := e.count .body
   simp [bodies]
 
 @[simp] theorem bodies_arg (e : Addr) : bodies (.arg :: e) = bodies e := by
-  simp [bodies]
-
-theorem bodies_append (e a : Addr) : bodies (e ++ a) = bodies e + bodies a := by
   simp [bodies]
 
 /-- A variable whose index is at least the number of lambdas on the way is free there. -/
@@ -52,8 +34,6 @@ theorem binder_lt : ∀ (e : Addr) (i : Nat), i < bodies e → ∃ b, binder e i
   | .body :: e, i + 1, h => by simpa [binder] using binder_lt e i (by simpa using h)
   | .fn :: e, i, h => by simpa [binder] using binder_lt e i (by simpa using h)
   | .arg :: e, i, h => by simpa [binder] using binder_lt e i (by simpa using h)
-
-/-! ## Subterms of shifted, grafted and substituted terms -/
 
 theorem child_shift (d c : Nat) (dir : Dir) : ∀ s : Term,
     (shift d c s).child dir = (s.child dir).map (shift d (c + if dir = .body then 1 else 0))
@@ -129,8 +109,6 @@ theorem sub_subst (N : Term) : ∀ (e : Addr) (M : Term) (j : Nat) (s : Term), M
           subst h
           simp [subst, Term.child]
 
-/-! ## The kind of a subterm -/
-
 inductive Kind where
   | var (i : Nat)
   | lam (A : Ann)
@@ -172,8 +150,6 @@ theorem kind_subst (N : Term) (k : Nat) : ∀ s : Term, s.kind ≠ .var k → (s
     · simp [subst, Term.kind, hlt, hik]
   | .lam _ _, _ => rfl
   | .app _ _, _ => rfl
-
-/-! ## Contracting a redex -/
 
 theorem contractAt_sub : ∀ (ρ : List Dir) (t t' : Term) {A : Ann} {M N : Term},
     contractAt t ρ = some t' → t.sub ρ.reverse = some (.app (.lam A M) N) →

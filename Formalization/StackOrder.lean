@@ -1,5 +1,6 @@
 import Formalization.StackMatch
 import Formalization.Recursive
+import Formalization.ScottSound
 
 namespace LSL.Source.Scott.StackRoute
 
@@ -113,19 +114,24 @@ theorem fundamental {decls} (ok : TableOK decls table) {library fuel group param
         exact Model.choose found stored (ih test selector) (branchParts check fits (fun h eq => ih h eq) arms) le
       · simp [lookup, len, guard] at built; cases built
 
-theorem checkedOrdered {decls library expr fuel term} (ok : TableOK decls table)
+theorem checked {decls library expr fuel term} (ok : TableOK decls table)
     (checked : Checks ⟨table, [], [], exports table library⟩ false [] expr ty)
-    (built : compile decls library fuel none expr = some term) : OrderedReturns (share term) := by
-  obtain ⟨decoration, _, model⟩ := fundamental (library := library) (group := none) ok checked built
+    (built : compile decls library fuel none expr = some term) :
+    Recursive.Closed 0 (erase term) ∧ OrderedReturns (share term) := by
+  obtain ⟨decoration, guarded, model⟩ := fundamental (library := library) (group := none) ok checked built
+  refine ⟨Recursive.guardedClosed guarded, ?_⟩
   exact orderedOfHolds (mark := decoration) (table := table) (ty := ty) (fun focus =>
     model focus [] [] [] rfl rfl (fun _ => rfl) (by intro index ty zone found; simp at found))
 
 theorem admittedOrdered {decls library expr fuel term result} (admitted : Admits decls library expr result)
     (built : compile decls library fuel none expr = some term) : OrderedReturns (share term) := by
-  obtain ⟨_, _, ok, _, checked⟩ := admitted
-  exact checkedOrdered ok checked built
+  obtain ⟨_, _, ok, _, typing⟩ := admitted
+  exact (checked ok typing built).2
 
-theorem correct {decls library main result} : Correct decls library main result :=
-  Recursive.correct (fun admitted _ _ built => admittedOrdered admitted built)
+theorem correct {decls library main result} : Correct decls library main result := by
+  rintro ⟨_, _, ok, _, typing⟩ value evaluated fuel term built
+  obtain ⟨closed, ordered⟩ := checked ok typing built
+  obtain ⟨reduct, steps, encoded⟩ := Recursive.adequate evaluated built closed
+  exact ⟨erase reduct, encoded, graph_value ordered steps encoded⟩
 
 end LSL.Source.Scott.StackRoute

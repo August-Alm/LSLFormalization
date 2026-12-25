@@ -1,28 +1,5 @@
 import Formalization.Coherence
 
-/-!
-# The pointer machine
-
-The pointer machine walks over a term like the token machine, but it does not use the sharing
-paths. When it leaves a variable for its binder it records the occurrence, and it comes back
-to exactly that occurrence. Its log has one entry for each argument around the token: the
-exit through which that argument was entered.
-
-The machine defined here also keeps the exits that it has not yet returned through, newest
-first, and it stops (`parted`) when a return is not to the occurrence of the newest exit to
-that binder. Until it stops, the token machine makes the same steps (`follows`), provided
-the fan labels of different binders are apart, as they are in `share t`.
-
-So the token machine is sound on `share t` if the returns of the pointer machine to each
-binder come in last-in-first-out order. That is a statement about plain terms: it does not
-mention labels. `FirstRunLifo` states it for the first run on a rank-safe term. It follows
-from `FirstRunClear`, which does not mention the history either (`firstRunLifo_of_clear`);
-both are proved in `FirstRun.lean`.
-
-The machine is `stuck`, not `parted`, at a lambda that does not bind the occurrence it is
-sent back to. That would be a fault of the pointers themselves, not of the order of returns.
--/
-
 namespace LSL
 
 /-- An exit from a variable to its binder: the occurrence, and the log entries left behind. -/
@@ -131,8 +108,6 @@ def prun : Nat → Term → PState → Option (List Item × List Addr)
 inductive PReach (t : Term) : PState → PState → Prop
   | refl {s : PState} : PReach t s s
   | head {s s' s'' : PState} : pstep t s = .next s' → PReach t s' s'' → PReach t s s''
-
-/-! ## The token machine follows -/
 
 /-- The stacks of the token machine after the exits in the history, starting from `S`. -/
 def stacksOf (t : Term) (S : Stacks) : List Addr → Stacks
@@ -342,10 +317,6 @@ theorem run_of_prun {t : Term} (hd : Distinct t) (ha : Apart t) (S : Stacks) :
       simp only [hf]
     | stuck => simp [hp] at h
     | parted => simp [hp] at h
-
-/-! ## The labels of `share t` are apart
-
-Every lambda of `share t` has a range of labels of its own. -/
 
 /-- The labels on the variables bound in `t` lie between `lo` and `hi`, those of different
 lambdas in disjoint ranges. -/
@@ -588,32 +559,8 @@ theorem ranged_shareAux : ∀ (t : Term) (env : List (Nat × Nat)) (seen : List 
 theorem share_apart (t : Term) : Apart (share t) :=
   apart_of_ranged (ranged_shareAux t [] [] 0 rfl)
 
-/-- On `share t` the token machine follows every run of the pointer machine. -/
-theorem run_share_of_prun (t : Term) (S : Stacks) {n : Nat} {s : PState} {T : List Item}
-    {H : List Addr} (h : prun n (share t) s = some (T, H)) :
-    run n (share t) (s.abs (share t) S) = some (.root, stacksOf (share t) S H, T.map Item.side) :=
-  run_of_prun (share_distinct t) (share_apart t) S n s T H h
-
-/-! ## Returns in last-in-first-out order -/
-
 /-- The state in which the first run starts: `n` lambdas of the result are asked for. -/
 def PState.first (n : Nat) : PState := ⟨.down [], List.replicate n .q, [], []⟩
-
-/-- On a rank-safe term the pointer machine never has to stop: every return is to the
-newest exit to its binder. Stated for the first run only; the later runs of readback start
-from the tape and the history that the earlier ones leave. Proved as `firstRunLifo`. -/
-def FirstRunLifo : Prop :=
-  ∀ (t : Term) (A : Ty), RankSafe t A → ∀ (n : Nat) (s : PState),
-    PReach t (.first n) s → pstep t s ≠ .parted
-
-/-! ## The history and the live exits
-
-The exits that have not been returned through all lie in the state: under the tape or under
-the log. Listed from the bottom of the tape to its top and then from the inside of the log
-outwards, each exit before the exits saved under it, they stay in the same order under every
-step; a new exit is put between the tape and the log, and a return takes out the last exit
-of the tape. So the history agrees with this list, binder by binder, as long as no exit to a
-lambda lies under the tape when the token leaves for that lambda or comes back to it. -/
 
 mutual
 /-- An exit and the exits saved under it, the exit first. -/
@@ -658,17 +605,6 @@ def Agree (t : Term) (s : PState) : Prop :=
 /-- No exit to the lambda at `b` lies under the tape. -/
 def Free (t : Term) (b : Addr) (T : List Item) : Prop :=
   ∀ e ∈ Exit.trees (tapeExits T), binderOf t e.occ ≠ some b
-
-/-- Where the token leaves a variable for its lambda, or comes back to a lambda, no other
-exit to that lambda lies under the tape. -/
-def PState.Clear (t : Term) (s : PState) : Prop :=
-  match s.pos with
-  | .down a =>
-    match t.sub a, s.tape with
-    | some (.var _ _), T => ∀ b, binderOf t a = some b → Free t b T
-    | some (.lam _ _), .p _ :: T => Free t a T
-    | _, _ => True
-  | .up _ => True
 
 theorem boundBy_append (t : Term) (b : Addr) (xs ys : List Addr) :
     boundBy t b (xs ++ ys) = boundBy t b xs ++ boundBy t b ys := by
@@ -717,171 +653,6 @@ theorem live_log (pos : Pos) (e : Exit) (T : List Item) (L : List Exit) (H : Lis
       Exit.trees (tapeExits T) ++ e :: (Exit.trees e.saved ++ Exit.trees L) := by
   simp [PState.live, Exit.trees_cons]
 
-theorem agree_of_live {t : Term} {s s' : PState} (ha : Agree t s) (hh : s'.hist = s.hist)
-    (hl : s'.live = s.live) : Agree t s' := by
-  intro b
-  rw [hh, hl]
-  exact ha b
-
-def Compatible (t : Term) (b o : Addr) (T : List Item) : Prop :=
-  ∀ e ∈ Exit.trees (tapeExits T), binderOf t e.occ = some b → e.occ = o
-
-def PState.Separated (t : Term) (s : PState) : Prop :=
-  match s.pos with
-  | .down a =>
-    match t.sub a, s.tape with
-    | some (.var _ _), T => ∀ b, binderOf t a = some b → Compatible t b a T
-    | some (.lam _ _), .p e :: T => binderOf t e.occ = some a → Compatible t a e.occ T
-    | _, _ => True
-  | .up _ => True
-
-private theorem compatible_swap {t : Term} {b o : Addr} {T : List Item}
-    (hc : Compatible t b o T) (tail : List Addr) :
-    boundBy t b ((Exit.trees (tapeExits T)).map Exit.occ) ++ o :: tail =
-      o :: (boundBy t b ((Exit.trees (tapeExits T)).map Exit.occ) ++ tail) := by
-  unfold Compatible at hc
-  generalize Exit.trees (tapeExits T) = es at hc ⊢
-  induction es with
-  | nil => rfl
-  | cons e es ih =>
-    rw [List.map_cons]
-    have rest := ih (fun x hx => hc x (List.mem_cons_of_mem _ hx))
-    by_cases hit : binderOf t e.occ = some b
-    · rw [boundBy_cons_of hit, hc e (by simp) hit, List.cons_append, List.cons_append, rest]
-    · rw [boundBy_cons_ne hit]; exact rest
-
-theorem separated_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Separated t) :
-    pstep t s ≠ .parted ∧ ∀ s', pstep t s = .next s' → Agree t s' := by
-  obtain ⟨pos, tape, log, hist⟩ := s
-  cases pos with
-  | down a =>
-    cases hsub : t.sub a with
-    | none => simp [pstep, hsub]
-    | some u =>
-      cases u with
-      | var i π =>
-        cases hb : binder a i with
-        | inl k => simp [pstep, hsub, hb]
-        | inr b =>
-          have hbo : binderOf t a = some b := by simp [binderOf, hsub, hb]
-          have hfree : Compatible t b a tape := by
-            simp only [PState.Separated, hsub] at hc
-            exact hc b hbo
-          refine ⟨by simp [pstep, hsub, hb], fun s' hs' => ?_⟩
-          simp only [pstep, hsub, hb, PResult.next.injEq] at hs'
-          subst hs'
-          intro b'
-          have key := ha b'
-          simp only [PState.live, List.map_append, boundBy_append] at key
-          have h2 : Exit.trees (Exit.mk a (List.take (argDepth a - argDepth b) log)).saved ++
-              Exit.trees (List.drop (argDepth a - argDepth b) log) = Exit.trees log := by
-            simp only [Exit.saved]
-            rw [← Exit.trees_append, List.take_append_drop]
-          rw [live_tape, h2, List.map_append, List.map_cons, boundBy_append]
-          simp only [Exit.occ]
-          by_cases hbb : b' = b
-          · subst hbb
-            rw [boundBy_cons_of hbo, boundBy_cons_of hbo, key, compatible_swap hfree]
-          · have hne : binderOf t a ≠ some b' := by
-              rw [hbo]
-              exact fun e => hbb (Option.some.inj e).symm
-            rw [boundBy_cons_ne hne, boundBy_cons_ne hne, key]
-      | lam A body =>
-        cases tape with
-        | nil => simp [pstep, hsub]
-        | cons x T =>
-          cases x with
-          | q =>
-            refine ⟨by simp [pstep, hsub], fun s' hs' => ?_⟩
-            simp only [pstep, hsub, PResult.next.injEq] at hs'
-            subst hs'
-            exact agree_of_live ha rfl (by simp [PState.live, tapeExits])
-          | p e =>
-            by_cases hbe : binderOf t e.occ = some a
-            · have hfree : Compatible t a e.occ T := by
-                simp only [PState.Separated, hsub] at hc
-                exact hc hbe
-              have hlive := ha a
-              rw [live_tape, List.map_append, List.map_cons, boundBy_append,
-                boundBy_cons_of hbe, compatible_swap hfree] at hlive
-              obtain ⟨H', hp, hX, hother⟩ := popNewest_of_boundBy t a hist _ _ hlive
-              refine ⟨by simp [pstep, hsub, hbe, hp], fun s' hs' => ?_⟩
-              simp only [pstep, hsub, hbe, hp, ite_true, PResult.next.injEq] at hs'
-              subst hs'
-              intro b'
-              have hl : (PState.mk (.up e.occ) T (e.saved ++ log) H').live =
-                  Exit.trees (tapeExits T) ++ (Exit.trees e.saved ++ Exit.trees log) := by
-                simp [PState.live, Exit.trees_append]
-              rw [hl, List.map_append, boundBy_append]
-              by_cases hbb : b' = a
-              · subst hbb
-                exact hX
-              · have hne : binderOf t e.occ ≠ some b' := by
-                  rw [hbe]
-                  exact fun e => hbb (Option.some.inj e).symm
-                have key := ha b'
-                rw [live_tape, List.map_append, List.map_cons, boundBy_append,
-                  boundBy_cons_ne hne] at key
-                rw [hother b' hbb, key]
-            · simp [pstep, hsub, hbe]
-      | app f u =>
-        refine ⟨by simp [pstep, hsub], fun s' hs' => ?_⟩
-        simp only [pstep, hsub, PResult.next.injEq] at hs'
-        subst hs'
-        exact agree_of_live ha rfl (by simp [PState.live, tapeExits])
-  | up a =>
-    cases a with
-    | nil => simp [pstep]
-    | cons d a =>
-      cases d with
-      | body =>
-        refine ⟨by simp [pstep], fun s' hs' => ?_⟩
-        simp only [pstep, PResult.next.injEq] at hs'
-        subst hs'
-        exact agree_of_live ha rfl (by simp [PState.live, tapeExits])
-      | fn =>
-        cases tape with
-        | nil => simp [pstep]
-        | cons x T =>
-          cases x with
-          | q =>
-            refine ⟨by simp [pstep], fun s' hs' => ?_⟩
-            simp only [pstep, PResult.next.injEq] at hs'
-            subst hs'
-            exact agree_of_live ha rfl (by simp [PState.live, tapeExits])
-          | p e =>
-            refine ⟨by simp [pstep], fun s' hs' => ?_⟩
-            simp only [pstep, PResult.next.injEq] at hs'
-            subst hs'
-            exact agree_of_live ha rfl (by rw [live_tape, live_log])
-      | arg =>
-        cases log with
-        | nil => simp [pstep]
-        | cons e L =>
-          refine ⟨by simp [pstep], fun s' hs' => ?_⟩
-          simp only [pstep, PResult.next.injEq] at hs'
-          subst hs'
-          exact agree_of_live ha rfl (by rw [live_tape, live_log])
-
-theorem separated_of_clear {t : Term} {s : PState} (hc : s.Clear t) : s.Separated t := by
-  unfold PState.Clear at hc
-  unfold PState.Separated
-  split <;> simp_all only
-  split <;> simp_all [Compatible, Free]
-  all_goals grind
-
-theorem agree_step {t : Term} {s : PState} (ha : Agree t s) (hc : s.Clear t) :
-    pstep t s ≠ .parted ∧ ∀ s', pstep t s = .next s' → Agree t s' :=
-  separated_step ha (separated_of_clear hc)
-
-theorem agree_reach {t : Term} {s s' : PState} (hr : PReach t s s') :
-    Agree t s → (∀ u, PReach t s u → u.Clear t) → Agree t s' := by
-  induction hr with
-  | refl => exact fun ha _ => ha
-  | head hs _ ih =>
-    intro ha hc
-    exact ih ((agree_step ha (hc _ .refl)).2 _ hs) fun u hu => hc u (.head hs hu)
-
 theorem agree_first (t : Term) (n : Nat) : Agree t (.first n) := by
   intro b
   have h : tapeExits (List.replicate n Item.q) = [] := by
@@ -889,16 +660,5 @@ theorem agree_first (t : Term) (n : Nat) : Agree t (.first n) := by
     | zero => rfl
     | succ k ih => simpa [List.replicate_succ, tapeExits] using ih
   simp [PState.first, PState.live, h, Exit.trees_nil, boundBy]
-
-/-- `FirstRunLifo` without the history: in the first run on a rank-safe term, no exit to
-a lambda lies under the tape when the token leaves for that lambda or comes back to it. -/
-def FirstRunClear : Prop :=
-  ∀ (t : Term) (A : Ty), RankSafe t A → ∀ (n : Nat) (s : PState),
-    PReach t (.first n) s → s.Clear t
-
-theorem firstRunLifo_of_clear (h : FirstRunClear) : FirstRunLifo := by
-  intro t A hs n s hr
-  have hc : ∀ u, PReach t (.first n) u → u.Clear t := h t A hs n
-  exact (agree_step (agree_reach hr (agree_first t n) hc) (hc s hr)).1
 
 end LSL

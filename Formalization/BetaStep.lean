@@ -22,8 +22,6 @@ inductive List.Forall₂ {α β : Type} (R : α → β → Prop) : List α → L
 
 namespace LSL
 
-/-! ## Lists -/
-
 section Lists
 
 variable {α β : Type} {R : α → β → Prop}
@@ -69,8 +67,6 @@ theorem drop_take_sub : ∀ (j m : Nat) (L : List α),
     exact drop_take_sub j m L
 
 end Lists
-
-/-! ## The entry for the argument, in parts of a log -/
 
 theorem withArg_take_le (r e : Addr) : ∀ (m k : Nat) (L : List Exit), m ≤ k → k ≤ L.length →
     (withArg r k e L).take m = L.take m
@@ -136,8 +132,6 @@ theorem withArg_append_right (r e : Addr) : ∀ (k : Nat) (σ L : List Exit),
   | k + 1, x :: σ, L, h => by
     rw [List.cons_append, withArg_cons, withArg_cons, List.cons_append,
       withArg_append_right r e k σ L (by simp at h; omega)]
-
-/-! ## Kinds and binders -/
 
 theorem kind_lam {s : Term} {A : Ann} (h : s.kind = .lam A) : ∃ b, s = .lam A b := by
   cases s with
@@ -420,8 +414,6 @@ theorem Loc.lambda (h : Redex t r A M N t') {a' a : Addr} {ins : Option (Nat × 
           omega
         · simp only [argDepth_append, argDepth_arg]
           omega
-
-/-! ## The relation between states -/
 
 /-- An exit of the reduct and the exit of `t` that it stands for. -/
 inductive ExitSim (t t' : Term) (r : Addr) (M N : Term) : Exit → Exit → Prop
@@ -791,8 +783,6 @@ theorem sim_starved (h : Redex t r A M N t') {s' s : QState} (hsim : Sim t t' r 
       cases hT
       exact ⟨k₀, _, hk₀, .fn⟩
 
-/-! ## Runs -/
-
 theorem qeval_of_qiter (t : Term) : ∀ (k m : Nat) (s s₁ : QState) (S : List Item),
     qiter t k s = some s₁ → qeval m t s₁ = some (some S) → qeval (k + m) t s = some (some S)
   | 0, m, s, s₁, S, h₁, h₂ => by
@@ -903,15 +893,6 @@ theorem itemSim_qs (n : Nat) :
   induction n with
   | zero => exact .nil
   | succ n ih => exact .cons .q ih
-
-/-- The first run: if it reaches the root on the reduct, it does on `t`, with the same
-sides on the tape. -/
-theorem beta_first (h : Redex t r A M N t') {n : Nat} {S' : List Item}
-    (hq : QOut t' ⟨.down [], List.replicate n .q, []⟩ S') :
-    ∃ S, QOut t ⟨.down [], List.replicate n .q, []⟩ S ∧
-      S'.map Item.side = S.map Item.side := by
-  obtain ⟨S, hS, hrel⟩ := beta_out h (itemSim_qs n) hq
-  exact ⟨S, hS, sides_eq hrel⟩
 
 end
 

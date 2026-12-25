@@ -1,5 +1,4 @@
-import Formalization.SelfData
-import Formalization.ScottSound
+import Formalization.SourceGuards
 
 namespace LSL.Source.Scott.Recursive
 
@@ -523,129 +522,14 @@ theorem shareErase (term : Term) : erase (share term) = erase term := by
   | lam ann body ih => intro env seen next; simp [shareAux, erase, ih]
   | app fn arg left right => intro env seen next; simp [shareAux, erase, left, right]
 
-theorem adequate {main result} (admitted : Admits decls lib main result) : Adequate decls lib main := by
-  intro value evaluated budget term built
+theorem adequate {main value budget term} (evaluated : Evaluates lib main value)
+    (built : compile decls lib budget none main = some term) (closed : Closed 0 (erase term)) :
+    ∃ reduct, Steps (share term) reduct ∧ encode decls value = some (erase reduct) := by
   obtain ⟨fuel, done⟩ := evaluated
-  obtain ⟨_, guarded⟩ := admitted_guard admitted built
-  have closed : Closed 0 (erase term) := guardedClosed guarded
   have empty : Env decls lib [] [] := ⟨by simp [Ready], by decide, by simp⟩
   obtain ⟨output, run, encoded⟩ := observing (empty.delay built closed) done
   rw [fixed closed [] (Nat.le_refl _)] at run
   obtain ⟨reduct, steps, eq⟩ := run.lift (shareErase term)
   exact ⟨reduct, steps, by rw [eq]; exact encoded⟩
-
-theorem pointer {main result value fuel term} (admitted : Admits decls lib main result)
-    (eval : Evaluates lib main value) (built : compile decls lib fuel none main = some term) :
-    ∃ expected, encode decls value = some expected ∧ QueryReads false (share term) [] [] expected := by
-  obtain ⟨reduct, steps, encoded⟩ := adequate admitted value eval fuel term built
-  exact ⟨_, encoded, pointer_value steps encoded⟩
-
-theorem correct {main result}
-    (ordered : Admits decls lib main result → ∀ fuel term,
-      compile decls lib fuel none main = some term → OrderedReturns (share term)) :
-    Correct decls lib main result := correct_of_ordered adequate ordered
-
-theorem failure {main result value fuel term} (admitted : Admits decls lib main result)
-    (eval : Evaluates lib main value) (built : compile decls lib fuel none main = some term)
-    (failed : ¬ ∃ expected, encode decls value = some expected ∧ ReadsBack (share term) expected) :
-    ∃ state target expected actual, Queried term state ∧ pstep term state = .parted ∧
-      ReturnConflict term state target expected actual ∧ 0 < argDepth target ∧
-      ∀ site count tag arity, term.sub site = some (constructor count tag arity) → tag < count →
-        ¬ site <:+ target := by
-  obtain ⟨_, steps, encoded⟩ := adequate admitted value eval fuel term built
-  apply Classical.byContradiction
-  intro absent
-  apply failed
-  refine ⟨_, encoded, graph_value ((ordered_share_iff term).mpr ?_) steps encoded⟩
-  intro tape hist point num state run bad
-  obtain ⟨target, expected, actual, conflict⟩ := parted_conflict point run bad
-  refine absent ⟨state, target, expected, actual, ⟨tape, hist, num, point, run⟩, bad, conflict,
-    conflict.local_binder point run, ?_⟩
-  rintro site count tag arity found valid ⟨relative, eq⟩
-  exact conflict_outside_constructor conflict found valid relative eq.symm
-
-theorem ranked {main result}
-    (ranks : Admits decls lib main result → ∀ fuel term, compile decls lib fuel none main = some term →
-      ∃ marks, Guarded [] term marks ∧ LogRanks term marks ∧ TapeRanks term marks) :
-    Correct decls lib main result := by
-  apply correct
-  intro admitted fuel term built
-  obtain ⟨_, guarded, logs, tapes⟩ := ranks admitted fuel term built
-  exact ordered_of_ranks guarded logs tapes
-
-def questionsAt (tape : List Item) (hist : List Addr) (count : Nat) : PState :=
-  ⟨.down [], tape ++ List.replicate count .q, [], hist⟩
-
-inductive Clash (term : Term) : List Item → List Addr → Tm → Prop where
-  | here {tape hist count index args questions state target expected actual} :
-      questions ≤ count → PReach term (questionsAt tape hist questions) state →
-      pstep term state = .parted → ReturnConflict term state target expected actual →
-      Clash term tape hist (.lams count (.apps (.var index) args))
-  | child {tape hist count index args state base offset ticket next field item} :
-      PReach term (questionsAt tape hist count) state →
-      pstep term state = .done (base ++ List.replicate offset .q ++ .p ticket :: List.replicate args.length .q) next →
-      dropQ (base.map Item.side).reverse = (0, (base.map Item.side).reverse) →
-      args[field]? = some item → Clash term (childTape base offset ticket field) next item →
-      Clash term tape hist (.lams count (.apps (.var index) args))
-
-theorem checked {term anc tape value} (distinct : Distinct term) (apart : Apart term)
-    (query : QueryReads false term anc tape value) :
-    ∀ hist, OutputPoint term tape hist → ¬ Clash term tape hist value →
-      Reads term anc (stacksOf term Stacks.empty hist) (tape.map Item.side) value := by
-  induction query with
-  | @node frames inputs base count offset arity index ticket args out minimal clean resolve _ len _ ih =>
-    intro hist point noClash
-    subst arity
-    have ordered (num : Nat) (le : num ≤ count) (state : PState)
-        (reach : PReach term (questionsAt inputs hist num) state) (bad : pstep term state = .parted) : False := by
-      obtain ⟨_, _, _, conflict⟩ := parted_conflict point reach bad
-      exact noClash (.here le reach bad conflict)
-    obtain ⟨fuel, produced⟩ := out
-    obtain ⟨state, next, reach, done, run⟩ := prun_of_qeval fuel (questionsAt inputs hist count) _
-      (ordered count (Nat.le_refl _)) produced
-    have token := run_of_prun distinct apart Stacks.empty fuel _ _ _ run
-    unfold questionsAt at token
-    rw [abs_start] at token
-    have sides : (base ++ List.replicate offset Item.q ++ Item.p ticket :: List.replicate args.length Item.q).map Item.side =
-        base.map Item.side ++ List.replicate offset .q ++ .p :: List.replicate args.length .q := by simp [Item.side]
-    rw [sides] at token
-    refine Reads.node (sem_root.mpr ⟨fuel, token⟩) ?_ (parse_addr clean) resolve rfl ?_
-    · intro num lt
-      rintro ⟨_, result⟩
-      obtain ⟨steps, actual⟩ := sem_root.mp result
-      obtain ⟨amount, last, path, stop⟩ := minimal num lt
-      have none := stuck_of_starved distinct apart Stacks.empty amount (questionsAt inputs hist num) last
-        (ordered num (Nat.le_of_lt lt)) path stop steps
-      unfold questionsAt at none
-      rw [abs_start] at none
-      rw [none] at actual; cases actual
-    · intro field item hit
-      have child : OutputPoint term (childTape base offset ticket field) next :=
-        .arg point reach done (List.getElem?_eq_some_iff.mp hit).choose
-      have result := ih field item hit next child (fun bad => noClash (.child reach done clean hit bad))
-      rw [childTape_sides] at result
-      exact result
-
-theorem thunkReadback {thunk input value fuel term} (rel : Susp decls lib thunk input)
-    (observed : observe lib fuel thunk = some value) (rep : erase term = input)
-    (distinct : Distinct term) (apart : Apart term) :
-    ∃ expected, encode decls value = some expected ∧ QueryReads false term [] [] expected ∧
-      ∀ hist, OutputPoint term [] hist → ¬ Clash term [] hist expected →
-        Reads term [] (stacksOf term Stacks.empty hist) [] expected := by
-  obtain ⟨_, run, encoded⟩ := observing rel observed
-  obtain ⟨reduct, steps, eq⟩ := run.lift rep
-  subst_vars
-  have query := pointer_value steps encoded
-  exact ⟨_, encoded, query, checked distinct apart query⟩
-
-theorem necessary {main result value fuel term} (admitted : Admits decls lib main result)
-    (eval : Evaluates lib main value) (built : compile decls lib fuel none main = some term) :
-    ∃ expected, encode decls value = some expected ∧
-      (ReadsBack (share term) expected ∨ Clash (share term) [] [] expected) := by
-  obtain ⟨expected, enc, query⟩ := pointer admitted eval built
-  refine ⟨expected, enc, ?_⟩
-  by_cases bad : Clash (share term) [] [] expected
-  · exact .inr bad
-  · exact .inl (checked (share_distinct term) (share_apart term) query [] .root bad)
 
 end LSL.Source.Scott.Recursive

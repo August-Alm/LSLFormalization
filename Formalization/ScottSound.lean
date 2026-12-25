@@ -174,42 +174,9 @@ private theorem tree_at {out : Tm} (tree : Tree out) {t s : Term} {c : Addr} {lo
 theorem tree_queries {v : Term} (tree : Tree (erase v)) : QueryReads false v [] [] (erase v) :=
   tree_at tree [] (c := []) rfl rfl (qtop_root v) rfl
 
-theorem pointer_value {term reduct : Term} {decls : List DataDecl} {value : Value}
-    (steps : Steps term reduct) (encoded : encode decls value = some (erase reduct)) :
-    QueryReads false term [] [] (erase reduct) :=
-  qreads_steps steps (tree_queries (encode_tree value _ encoded))
-
 theorem graph_value {term reduct : Term} {decls : List DataDecl} {value : Value}
     (ordered : OrderedReturns (share term)) (steps : Steps (share term) reduct)
     (encoded : encode decls value = some (erase reduct)) : ReadsBack (share term) (erase reduct) :=
   soundness_of_ordered ordered steps (tree_queries (encode_tree value _ encoded))
-
-theorem failure_has_parted {term reduct : Term} {decls : List DataDecl} {value : Value}
-    (steps : Steps (share term) reduct) (encoded : encode decls value = some (erase reduct))
-    (failure : ¬ ReadsBack (share term) (erase reduct)) :
-    ∃ U H j state, OutputPoint (share term) U H ∧
-      PReach (share term) ⟨.down [], U ++ List.replicate j .q, [], H⟩ state ∧
-      pstep (share term) state = .parted := by
-  apply Classical.byContradiction
-  intro absent
-  apply failure
-  refine graph_value ?_ steps encoded
-  intro U H point j state reachable parted
-  exact absent ⟨U, H, j, state, point, reachable, parted⟩
-
-/-- The compiler obligation concerns only ordinary reduction, not graph queries. -/
-def Adequate (decls : List DataDecl) (library : List Group) (main : Expr) : Prop :=
-  ∀ value, Evaluates library main value → ∀ fuel term,
-    compile decls library fuel none main = some term →
-    ∃ reduct, Steps (share term) reduct ∧ encode decls value = some (erase reduct)
-
-theorem correct_of_ordered {decls library main result}
-    (adequate : Admits decls library main result → Adequate decls library main)
-    (order : Admits decls library main result → ∀ fuel term,
-      compile decls library fuel none main = some term → OrderedReturns (share term)) :
-    Correct decls library main result := by
-  intro admitted value eval fuel term built
-  obtain ⟨reduct, steps, encoded⟩ := adequate admitted value eval fuel term built
-  exact ⟨erase reduct, encoded, graph_value (order admitted fuel term built) steps encoded⟩
 
 end LSL.Source.Scott
